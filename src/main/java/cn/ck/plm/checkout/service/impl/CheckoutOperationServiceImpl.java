@@ -49,6 +49,17 @@ public class CheckoutOperationServiceImpl {
     }
 
     /**
+     * 非级联取消检出单个实体（不级联装配子件）。
+     */
+    public void undoCheckoutSingle(String entityType, String entityOid, String user) {
+        CheckoutProvider provider = providerMap.get(entityType);
+        if (provider == null) {
+            throw new IllegalArgumentException("不支持的实体类型: " + entityType);
+        }
+        provider.undoCheckoutSingle(entityOid, user);
+    }
+
+    /**
      * 按实体类型执行检入操作。
      */
     public void checkin(String entityType, String entityOid, String user) {

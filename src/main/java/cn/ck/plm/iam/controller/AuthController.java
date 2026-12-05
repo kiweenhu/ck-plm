@@ -30,7 +30,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * 认证控制器 —— 处理登录 / 登出。
+ * 认证控制器 —— 处理登录 / token 校验 / 登出。
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -160,6 +160,22 @@ public class AuthController {
         resp.setRoles(roleCodes);
         resp.setTenantOid(user.getTenantOid());
         return ApiResponse.ok(resp);
+    }
+
+    /**
+     * 校验 token 是否有效 —— 供 Creo 插件等外部客户端在启动时确认本地 token 是否仍可用。
+     * GET/POST 均支持，功能与 /verify 一致，但只返回统一响应体，不返回完整用户资料。
+     */
+    @RequestMapping(value = "/validate", method = {RequestMethod.GET, RequestMethod.POST})
+    public ApiResponse<Void> validate(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        User user = resolveCurrentUser(authHeader);
+        if (user == null) {
+            return ApiResponse.fail(401, "token 无效或已过期");
+        }
+        if (!user.isEnabled() || user.isLocked()) {
+            return ApiResponse.fail(403, user.isEnabled() ? "用户已被锁定" : "用户已被禁用");
+        }
+        return ApiResponse.ok();
     }
 
     /**

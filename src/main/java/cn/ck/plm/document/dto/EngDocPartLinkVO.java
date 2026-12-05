@@ -48,6 +48,8 @@ public class EngDocPartLinkVO {
     private String engDocType;
     /** 工程数据版本（如 A.2） */
     private String engDocVersion;
+    /** 工程数据最新成功转换的缩略图文件 oid（CAD 描述卡片用） */
+    private String thumbnailCkfileOid;
 
     // ==================== 构建规则 ====================
 
@@ -102,6 +104,9 @@ public class EngDocPartLinkVO {
 
     public String getEngDocVersion() { return engDocVersion; }
     public void setEngDocVersion(String engDocVersion) { this.engDocVersion = engDocVersion; }
+
+    public String getThumbnailCkfileOid() { return thumbnailCkfileOid; }
+    public void setThumbnailCkfileOid(String thumbnailCkfileOid) { this.thumbnailCkfileOid = thumbnailCkfileOid; }
 
     public String getAssocType() { return assocType; }
     public void setAssocType(String assocType) { this.assocType = assocType; }

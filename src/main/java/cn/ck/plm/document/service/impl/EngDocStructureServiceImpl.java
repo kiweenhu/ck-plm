@@ -69,6 +69,24 @@ public class EngDocStructureServiceImpl implements EngDocStructureService {
         if (link.getQuantity() == null) {
             link.setQuantity(BigDecimal.ONE);
         }
+        // 数据库列 comp_number/comp_rev_number/comp_layer_index 为 NOT NULL DEFAULT -1、
+        // sort_order 为 NOT NULL DEFAULT 0、dep_type 为 NOT NULL DEFAULT 0。
+        // MyBatis 显式传入 null 会覆盖 DB 默认值并触发非空约束，必须在写入前补齐。
+        if (link.getCompNumber() == null) {
+            link.setCompNumber(-1);
+        }
+        if (link.getCompRevNumber() == null) {
+            link.setCompRevNumber(-1);
+        }
+        if (link.getCompLayerIndex() == null) {
+            link.setCompLayerIndex(-1);
+        }
+        if (link.getSortOrder() == null) {
+            link.setSortOrder(0);
+        }
+        if (link.getDepType() == null) {
+            link.setDepType(0);
+        }
         if (!link.isConsistent()) {
             throw new IllegalArgumentException("成员链接不满足「带 transform ⇒ quantity = 1 且 placed = true」"
                     + "（对齐 Windchill EPMMemberLink.checkAttributes）");

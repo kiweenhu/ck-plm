@@ -100,6 +100,13 @@
           </div>
         </template>
 
+        <!-- 工具集成子模块：工具集 / 机械设计集成配置 / 硬件设计集成配置（规划中） -->
+        <template v-else-if="activeModule === 'cad'">
+          <div class="bc-embedded-page">
+            <CadIntegrationConfig />
+          </div>
+        </template>
+
         <!-- 轻量化转换子模块：转换器对接参数（库表 ck_cad_forge_config，改完即生效） -->
         <template v-else-if="activeModule === 'lightweight'">
           <div class="bc-embedded-page">
@@ -152,6 +159,7 @@ import FormTemplateConfig from '@/views/system/FormTemplateConfig.vue'
 import UnitConfig from '@/views/system/UnitConfig.vue'
 import ResourceLibraryCategoryConfig from '@/views/system/ResourceLibraryCategoryConfig.vue'
 import LightweightConfig from '@/views/system/LightweightConfig.vue'
+import CadIntegrationConfig from '@/views/system/CadIntegrationConfig.vue'
 import { getOnboardingState } from '@/api'
 
 // ---- 模块定义 ----
@@ -169,7 +177,7 @@ const modules = [
   { key: 'unit',       label: '单位配置',     icon: CompassOutlined,    desc: '计量单位体系定义，含量纲类型、SI 标准、换算系数与偏移量' },
   // 与资源库相关的配置统一收在「资源库配置」里，按页签分（分类绑定 / 通用件阈值…），不再各占一个导航项
   { key: 'componentlib', label: '资源库配置', icon: ApiOutlined,       desc: '资源库相关配置：分类根节点绑定（元器件库/标准件库/通用件库）、通用件阈值与认定流程等，按页签组织' },
-  { key: 'cad',        label: 'CAD 集成',     icon: ToolOutlined,       desc: 'AutoCAD / SolidWorks / CATIA 设计工具连接与数据同步配置' },
+  { key: 'cad',        label: '工具集成',     icon: ToolOutlined,       desc: '工具集成（机械 / 硬件 / 半导体）、机械设计集成配置（自动构建 BOM + CAD→Part 属性映射）与硬件设计集成路线图' },
   { key: 'lightweight',label: '轻量化转换',   icon: ThunderboltOutlined,desc: '数模转换队列（排队位次 / 当前阶段 / 失败原因）与转换服务对接配置（地址、超时、回调令牌、看门狗），按页签组织' },
 ]
 

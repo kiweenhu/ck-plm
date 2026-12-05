@@ -36,7 +36,6 @@
               {{ parentLineName }}
             </a-breadcrumb-item>
             <a-breadcrumb-item>{{ line?.name || '加载中...' }}</a-breadcrumb-item>
-            <a-breadcrumb-item>整机视图</a-breadcrumb-item>
           </a-breadcrumb>
 
           <div class="po-title-row">
@@ -46,32 +45,47 @@
           </div>
         </div>
 
-        <!-- 右：规模统计在上，描述与创建信息在它下面 -->
+        <!-- 右：子系列 / 型号 / 阶段 + 目标值，与阶段详情页页头完全同一口径 -->
         <div v-if="line" class="po-header-side">
           <div class="po-header-stats">
+            <template v-if="line.nodeType !== 'PRODUCT_MODEL'">
+              <div class="po-stat-pill">
+                <TeamOutlined class="po-stat-pill-icon" style="color:#52c41a" />
+                <span class="po-stat-pill-num">{{ children.length }}</span>
+                <span class="po-stat-pill-label">子系列</span>
+              </div>
+              <div class="po-stat-pill">
+                <GoldOutlined class="po-stat-pill-icon" style="color:#1677ff" />
+                <span class="po-stat-pill-num">{{ modelCount }}</span>
+                <span class="po-stat-pill-label">型号</span>
+              </div>
+            </template>
             <div class="po-stat-pill">
               <ExperimentOutlined class="po-stat-pill-icon" style="color:#722ed1" />
               <span class="po-stat-pill-num">{{ stages.length }}</span>
               <span class="po-stat-pill-label">阶段</span>
             </div>
-            <div class="po-stat-pill">
-              <AuditOutlined class="po-stat-pill-icon" style="color:#1677ff" />
-              <span class="po-stat-pill-num">{{ overall.reviewTotal }}</span>
-              <span class="po-stat-pill-label">评审</span>
-            </div>
-            <div class="po-stat-pill">
-              <SafetyCertificateOutlined class="po-stat-pill-icon" style="color:#fa8c16" />
-              <span class="po-stat-pill-num">{{ overall.ruleTotal }}</span>
-              <span class="po-stat-pill-label">检查规则</span>
-            </div>
           </div>
 
-          <!-- 描述是变长的：自己截断（悬停看全），"创建于"始终留在可见位置 -->
-          <p class="po-meta">
-            <span v-if="line.description" class="po-meta-desc" :title="line.description">{{ line.description }}</span>
-            <span v-if="line.description" class="po-meta-sep" />
-            <span class="po-meta-created">创建于 {{ formatTime(line.createdAt) }}</span>
-          </p>
+          <!-- 目标值单独一行：与阶段详情页页头同一口径（IBA TARGET_COST / TARGET_LAUNCH_DATE） -->
+          <div class="po-header-stats po-header-stats--targets">
+            <a-tooltip :title="targetCost == null ? '尚未设定目标成本（IBA TARGET_COST）' : `目标成本 ¥${formatCount(targetCost)}`">
+              <div class="po-stat-pill">
+                <DollarOutlined class="po-stat-pill-icon" style="color:#52c41a" />
+                <span class="po-stat-pill-num po-stat-pill-num--text">
+                  {{ targetCost == null ? '未设定' : `¥${formatCount(targetCost)}` }}
+                </span>
+                <span class="po-stat-pill-label">目标成本</span>
+              </div>
+            </a-tooltip>
+            <a-tooltip :title="targetLaunchDate ? `目标上市日期 ${targetLaunchDate}` : '尚未设定目标上市日期（IBA TARGET_LAUNCH_DATE）'">
+              <div class="po-stat-pill">
+                <CalendarOutlined class="po-stat-pill-icon" style="color:#1677ff" />
+                <span class="po-stat-pill-num po-stat-pill-num--text">{{ targetLaunchDate || '未设定' }}</span>
+                <span class="po-stat-pill-label">上市时间</span>
+              </div>
+            </a-tooltip>
+          </div>
         </div>
       </div>
     </header>
@@ -176,10 +190,13 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import {
-  ArrowLeftOutlined, AuditOutlined, BarChartOutlined,
-  ExperimentOutlined, SafetyCertificateOutlined, StarFilled
+  ArrowLeftOutlined, BarChartOutlined, CalendarOutlined, DollarOutlined,
+  ExperimentOutlined, GoldOutlined, StarFilled, TeamOutlined
 } from '@ant-design/icons-vue'
-import { getProductLine, getStages, listMethodologyInstances } from '@/api'
+import {
+  getProductLine, getProductLineChildren, getProductLineStats, getStages,
+  listMethodologyInstances, getTargetCost, getTargetLaunchDate
+} from '@/api'
 import MethodologyInstancePanel from '@/components/MethodologyInstancePanel.vue'
 import ModelBattleMap from './ModelBattleMap.vue'
 import ExecutiveBoard from './ExecutiveBoard.vue'
@@ -195,6 +212,12 @@ const { has } = useCapabilities()
 const oid = computed(() => route.params.oid)
 const line = ref(null)
 const parentLineName = ref('')
+/** 页头规模统计：与阶段详情页一样展示子系列数 / 型号数 */
+const children = ref([])
+const modelCount = ref(0)
+/** 页头目标值：IBA TARGET_COST / TARGET_LAUNCH_DATE，与阶段详情页页头同一口径 */
+const targetCost = ref(null)
+const targetLaunchDate = ref('')
 /** 六类一次取回（与产品页同一接口，量小不做拆分）：驾驶舱要用交付件 / 门 / 评审 */
 const instances = ref({
   deliverables: [], gates: [], reviews: [], rules: [], metrics: [], dashboards: []
@@ -204,12 +227,44 @@ const stages = ref([])
 const loading = ref(false)
 const stagesLoading = ref(false)
 
+/** 子系列清单：页头「子系列」统计与阶段详情页同源 */
+async function loadChildren(targetOid) {
+  try {
+    const res = await getProductLineChildren(targetOid)
+    if (res.code === 200) children.value = res.data || []
+  } catch { children.value = [] }
+}
+
+/** 型号数量：页头「型号」统计取 /product-lines/stats，与阶段详情页同一口径 */
+async function loadModelCount(targetOid) {
+  modelCount.value = 0
+  try {
+    const res = await getProductLineStats()
+    if (res.code === 200 && res.data) modelCount.value = res.data[targetOid]?.modelCount || 0
+  } catch { modelCount.value = 0 }
+}
+
+/** 页头目标成本 / 目标上市日期：两个独立 IBA 端点，任一失败只让对应格显示"未设定" */
+async function loadHeaderTargets(targetOid) {
+  targetCost.value = null
+  targetLaunchDate.value = ''
+  const [costRes, dateRes] = await Promise.all([
+    getTargetCost(targetOid).catch(() => null),
+    getTargetLaunchDate(targetOid).catch(() => null),
+  ])
+  if (costRes?.code === 200) targetCost.value = costRes.data?.targetCost ?? null
+  if (dateRes?.code === 200) targetLaunchDate.value = dateRes.data?.targetLaunchDate || ''
+}
+
 /** 详情加载：与 ProductLineDashboard 同款（getProductLine 对系列 / 型号统一） */
 async function loadLine() {
   if (!oid.value) return
   try {
     const res = await getProductLine(oid.value)
     if (res.code === 200) line.value = res.data
+    loadChildren(oid.value)
+    loadModelCount(oid.value)
+    loadHeaderTargets(oid.value)
     // parentOid 统一表示父级（系列自身 parentOid 或型号的归属产品系列）
     const parentOid = line.value?.parentOid || line.value?.productLineOid
     if (parentOid) {
@@ -359,9 +414,10 @@ const nodeTagColor = computed(() =>
   line.value?.nodeType === 'PRODUCT_MODEL' ? 'purple' : (line.value?.parentOid ? 'green' : 'blue')
 )
 
-/** ISO 时间 → 可读（与详情页同一套截断方式） */
-function formatTime(s) {
-  return s ? s.replace('T', ' ').substring(0, 19) : '—'
+/** 目标成本显示口径与阶段详情页一致（千分位，脏值退化破折号） */
+function formatCount(n) {
+  const v = Number(n)
+  return Number.isFinite(v) ? v.toLocaleString('zh-CN') : '—'
 }
 
 /** 返回来源页（详情页）；直接打开本 URL（无历史）时回列表 */
@@ -446,46 +502,34 @@ onMounted(() => { loadLine(); loadInstances(); loadStages() })
 .po-title { margin: 0; font-size: 22px; font-weight: 700; color: var(--po-text); letter-spacing: -.3px; }
 .po-code-tag { font-family: monospace; font-size: 12px; }
 
-/* 右：统计 pill 在上，描述/创建信息在它下面（同一列、靠右） */
+/* 右：统计 + 目标值，与阶段详情页同一列、同一紧凑度 */
 .po-header-side {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: 3px;
   flex-shrink: 0;
   max-width: 52%;
   min-width: 0;
 }
-.po-header-stats { display: flex; gap: 8px; flex-shrink: 0; }
+.po-header-stats { display: flex; gap: 3px; flex-shrink: 0; }
+.po-header-stats--targets { margin-top: 0; }
+/* 目标成本 / 日期是文本而非计数：缩小字号、避免把页头撑宽 */
+.po-stat-pill-num--text { font-size: 13px; font-weight: 600; white-space: nowrap; }
 .po-stat-pill {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 4px 8px;
   border-radius: 20px;
   background: var(--po-bg);
   border: 1px solid var(--po-border);
   cursor: default;
+  transition: all .2s;
 }
-.po-stat-pill-icon { font-size: 18px; flex-shrink: 0; }
-.po-stat-pill-num { font-size: 20px; font-weight: 700; color: var(--po-text); line-height: 1; }
-.po-stat-pill-label { font-size: 12px; color: var(--po-text-muted); }
-
-/* 描述是变长的：由它自己截断（悬停看全），"创建于"始终留在可见位置 */
-.po-meta {
-  margin: 0;
-  font-size: 12px;
-  color: var(--po-text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  max-width: 100%;
-  min-width: 0;
-}
-.po-meta-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.po-meta-created { flex-shrink: 0; }
-.po-meta-sep { display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: #d9d9d9; flex-shrink: 0; }
+.po-stat-pill-icon { font-size: 16px; flex-shrink: 0; }
+.po-stat-pill-num { font-size: 18px; font-weight: 700; color: var(--po-text); line-height: 1; }
+.po-stat-pill-label { font-size: 11px; color: var(--po-text-muted); white-space: nowrap; }
 
 /* ===== 主体区块 ===== */
 /* 页签自带标题，不再有 section 级标题（2026-10-26：数据指标并入页签后，标题重复） */

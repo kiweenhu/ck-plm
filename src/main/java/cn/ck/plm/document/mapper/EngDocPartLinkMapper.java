@@ -31,6 +31,16 @@ public interface EngDocPartLinkMapper {
     /** 某个零件版本上的全部构建规则 */
     List<EngDocPartLink> selectByPartIterationOid(String partIterationOid);
 
+    /**
+     * 同一零件（主对象）下所有迭代的构建规则，<b>当前迭代的排在前面</b>。
+     *
+     * <p>为什么需要"带兄弟迭代"：检出会新建迭代但不复制关联（见
+     * {@code PostgreSqlCadVisualizationMapper#selectModelsByPartIteration} 的说明），
+     * 若只按当前迭代精确查，部件一检出/检入，CAD 描述页签就变成"暂无三维模型"——
+     * 明明刚关联过。CAD 轻量化查询早已按"同主对象 + 精确命中优先"放宽，这里与它同口径。
+     */
+    List<EngDocPartLink> selectByPartMasterOid(String partIterationOid, String masterOid);
+
     /** 某份工程数据（主对象）被哪些零件版本引用 */
     List<EngDocPartLink> selectByEngDocumentOid(String engDocumentOid);
 

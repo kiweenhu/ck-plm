@@ -85,6 +85,7 @@
           <template #icon><team-outlined /></template>
           <template #title>企业组织</template>
           <a-menu-item key="/org/info">企业信息</a-menu-item>
+          <a-menu-item key="/org/license">授权信息</a-menu-item>
           <a-menu-item key="/org/dept">部门架构</a-menu-item>
           <a-menu-item key="/org/users">用户管理</a-menu-item>
           <a-menu-item key="/org/roles">角色定义</a-menu-item>
@@ -331,7 +332,7 @@ import { useCapabilities } from '@/composables/useCapabilities'
 // 导航项按「本租户能力账本」显隐（ck_tenant_capability）——
 // 与页面内的入口同一开关：能力关掉，菜单与页签一起消失，不会出现"菜单点进去什么都没有"。
 // 取不到能力（未装包 / 接口异常）时 has() 为 false → 不显示入口（宁可不显示，也不给空诺）。
-const { load: loadCapabilities, loaded: capLoaded, has } = useCapabilities()
+const { load: loadCapabilities, has } = useCapabilities()
 /** MPN 管理（制造商 / 供应商名录 + AML/AVL）是否对本租户启用 */
 const hasMpn = computed(() => has('MPN_MANAGEMENT'))
 
@@ -353,18 +354,9 @@ userStore.init()
 
 // 能力账本要在**任何入口**都先加载：导航项按它显隐，而用户可能直接落在 /home。
 // 不放在这里的话，只有进过企业资源等页面的用户才看得到受能力控制的菜单项。
-//
-// 2026-10-12 加退避重试：瞬态失败（后端重启窗口 / 装包正写账本时）如果只试一次，
-// 用户会看到"受能力控制的一堆入口集体消失"（企业资源页只剩 3 个不受控子库页签），
-// 且旧实现失败永久缓存、只能整页刷新 —— 现在 3 秒后自动重试一次（仅一次）。
-function bootstrapCapabilities(allowRetry = true) {
-  loadCapabilities().then(() => {
-    if (!capLoaded.value && allowRetry) {
-      setTimeout(() => bootstrapCapabilities(false), 3000)
-    }
-  })
-}
-bootstrapCapabilities()
+// 重试与退避已收敛到 useCapabilities 内部（2/4/8/16 秒），覆盖后端重启窗口；
+// 这里只负责触发第一次加载，不再维护一次性重试状态。
+loadCapabilities()
 
 const collapsed = ref(false)
 
@@ -425,6 +417,7 @@ const breadcrumbMap = {
   '/org/roles': '企业组织 / 角色定义',
   '/org/announcements': '企业组织 / 企业公告',
   '/org/info': '企业组织 / 企业信息',
+  '/org/license': '企业组织 / 授权信息',
   '/org/dept': '企业组织 / 部门架构',
   '/org/admins': '企业组织 / 角色成员',
   '/org/config': '业务配置',

@@ -438,6 +438,8 @@ public class SoftTypeInstaller implements ResourceInstaller {
         List<TypeDefinition> allTypes = mapper.selectAll(tenant, tenant);
         // byCode 已精确声明的 (code, operation)；byHost 阶段跳过，保证类型专属布局优先
         Set<String> covered = new HashSet<>();
+        // 本链里"布局被显式声明过"的类型（跨包）：byHost 阶段完全不碰这些类型
+        Set<String> layoutOwnerTypes = context.getChainDeclaredCodes("PAGE_LAYOUT");
 
         if (byCode instanceof Map) {
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) byCode).entrySet()) {
@@ -468,7 +470,11 @@ public class SoftTypeInstaller implements ResourceInstaller {
             for (TypeDefinition td : allTypes) {
                 String root = td.getRootTypeCode() != null && !td.getRootTypeCode().trim().isEmpty()
                         ? td.getRootTypeCode() : td.getCode();
-                if (host.equalsIgnoreCase(root)) {
+                // 链上任何包对该类型做过 byCode 显式布局声明的，byHost 一律不碰 ——
+                // 包括"补缺失字段"：补进去的字段会被对方的专用布局在下次安装时剔掉，
+                // 两边来回翻（v0.3.6 实测：platform-base 的 ENG_DOCUMENT 兜底 ↔ electronics-core
+                // 的 SYMBOL/FOOTPRINT/DATASHEET 专用布局）。
+                if (host.equalsIgnoreCase(root) && !layoutOwnerTypes.contains(td.getCode())) {
                     targets.add(td);
                 }
             }
@@ -493,6 +499,19 @@ public class SoftTypeInstaller implements ResourceInstaller {
         int created = 0;
         int existed = 0;
         int patchedFields = 0;
+        int rewritten = 0;
+        // 显式重刷开关：安装参数 {"params":{"pageLayout":{"overwrite":true}}}
+        // ★ 默认只对 byCode 生效：byCode 是"本包对该类型的显式声明"，视为权威；
+        //   byHost 是"宿主通用兜底"，跨包链条里会和行业包的 byCode 抢同一行
+        //   （platform-base 的 ENG_DOCUMENT 兜底 ↔ electronics-core 的 SYMBOL/FOOTPRINT 专用），
+        //   若 byHost 也覆盖，每次安装都来回翻、永远报"内容有变化"。
+        //   确需重刷 byHost（如宿主通用布局改版）时再加 {"pageLayout":{"overwriteHost":true}}，
+        //   此时接受"与行业包 byCode 交替覆盖"的噪声，但下一次安装的最终内容仍是行业包那份。
+        boolean overwriteFlag = Boolean.TRUE.equals(
+                context.param("pageLayout.overwrite", Boolean.FALSE));
+        boolean overwriteHost = Boolean.TRUE.equals(
+                context.param("pageLayout.overwriteHost", Boolean.FALSE));
+        boolean overwriteLayouts = overwriteFlag && (byCodeMode || overwriteHost);
         List<String> failed = new ArrayList<>();
         for (TypeDefinition td : targets) {
             for (Object item : layouts) {
@@ -511,23 +530,57 @@ public class SoftTypeInstaller implements ResourceInstaller {
                 if (byCodeMode) {
                     covered.add(key);
                 }
-                if (context.isDryRun()) {
-                    created += 1;
-                    continue;
-                }
                 try {
                     PageLayout existing = pageLayoutMapper.selectByEntityAndOperation(td.getOid(), op, tenant, tenant);
                     if (existing != null) {
-                        // 已有布局不重建，但**包声明里新增的字段要补进去** ——
+                        // 重写模式（params.pageLayout.overwrite=true）：包内定义为准，整条覆盖。
+                        // 默认不开 —— 布局是租户会在「类型页设计器」里改的东西，默认覆盖等于吞掉他们的定制，
+                        // 所以只有运维显式要求"按包重刷"时才走这条。
+                        if (overwriteLayouts) {
+                            String desired = context.getObjectMapper().writeValueAsString(one.get("layoutJson"));
+                            boolean same = sameLayoutJson(context.getObjectMapper(),
+                                    existing.getLayoutJson(), desired);
+                            if (!same) {
+                                // 排查用（debug）：说明差在哪（长度 + 首个差异位置）
+                                log.debug("布局差异 {}/{}: 库长 {} / 包长 {} / 首个差异 {}",
+                                        td.getCode(), op,
+                                        existing.getLayoutJson() == null ? -1 : existing.getLayoutJson().length(),
+                                        desired.length(), firstDiff(existing.getLayoutJson(), desired));
+                            }
+                            if (same) {
+                                existed += 1;
+                            } else if (context.isDryRun()) {
+                                rewritten += 1;
+                            } else {
+                                existing.setLayoutJson(desired);
+                                String opName = text(one.get("operationName"));
+                                if (opName != null) {
+                                    existing.setOperationName(opName);
+                                }
+                                existing.setUpdater(cn.ck.plm.base.util.UserContext.get());
+                                pageLayoutMapper.update(existing);
+                                rewritten += 1;
+                            }
+                            continue;
+                        }
+                        // 默认模式：已有布局不重建，但**包声明里新增的字段要补进去** ——
                         // 否则像「所属容器」这种后加的字段，老租户永远等不到：
                         // 布局已存在 → 整条跳过 → 页面设计器里也拖不出来（2026-10-22 反馈）。
                         // 只追加缺失字段，已有字段的配置（label / 顺序 / 只读…）一律不动。
+                        if (context.isDryRun()) {
+                            existed += 1;
+                            continue;
+                        }
                         int patched = appendMissingFormFields(context, existing, one);
                         if (patched > 0) {
                             patchedFields += patched;
                         } else {
                             existed += 1;
                         }
+                        continue;
+                    }
+                    if (context.isDryRun()) {
+                        created += 1;
                         continue;
                     }
                     PageLayout layout = new PageLayout();
@@ -553,6 +606,10 @@ public class SoftTypeInstaller implements ResourceInstaller {
         if (existed > 0) {
             why.append("；跳过已有 ").append(existed).append(" 条（不覆盖）");
         }
+        if (rewritten > 0) {
+            why.append(context.isDryRun() ? "；预演：将按包内定义重写 " : "；按包内定义重写 ")
+                    .append(rewritten).append(" 条（内容有变化）");
+        }
         if (patchedFields > 0) {
             why.append("；给已有布局补入 ").append(patchedFields).append(" 个新字段");
         }
@@ -560,6 +617,37 @@ public class SoftTypeInstaller implements ResourceInstaller {
             why.append("；失败 ").append(String.join("、", failed));
         }
         results.add(InstallResult.skipped(resourceType(), label, why.toString()));
+    }
+
+    /**
+     * 两份布局 JSON 是否等价 —— 忽略空白与键顺序。
+     *
+     * <p>为什么不能直接比较字符串：`layout_json` 是 {@code jsonb}，落库后键顺序会被重排，
+     * 原样读回来和包里的写法必然不同，直接比字符串会把"其实没变"误判成"要重写"。
+     */
+    private static boolean sameLayoutJson(ObjectMapper om, String left, String right) {
+        if (left == null || right == null) {
+            return left == null && right == null;
+        }
+        try {
+            return om.readTree(left).equals(om.readTree(right));
+        } catch (Exception e) {
+            return left.trim().equals(right.trim());
+        }
+    }
+
+    /** 排查用：返回两段文本首个差异的位置（-1 表示前缀相同或长度一致） */
+    private static int firstDiff(String left, String right) {
+        if (left == null || right == null) {
+            return 0;
+        }
+        int n = Math.min(left.length(), right.length());
+        for (int i = 0; i < n; i++) {
+            if (left.charAt(i) != right.charAt(i)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**

@@ -281,7 +281,7 @@
           <div class="pl-cad-models">
             <div class="pl-bom-materials-bar">
               <span class="pl-bom-materials-hint">
-                来自{{ line?.nodeType === 'PRODUCT_MODEL' ? '本型号及所属系列' : '本产品' }}下工程数据（ENG_DOCUMENT）<strong>最新版本</strong>的三维数模主文件，一行一份文件
+                来自{{ line?.nodeType === 'PRODUCT_MODEL' ? '本型号及其下级' : '本系列及其下属系列/型号' }}下工程数据（ENG_DOCUMENT）<strong>最新版本</strong>的三维数模主文件，一行一份文件
                 <a-tooltip title="归档入口为临时方案：后续由 MCAD 集成插件在 CAD 中保存时自动归档工程数据与数模，不再需要手工上传">
                   <InfoCircleOutlined style="margin-left:4px;color:#999;cursor:help" />
                 </a-tooltip>
@@ -380,19 +380,23 @@
                 <template v-else-if="column.key === 'file'">
                   <div class="pl-cad-file">
                     <a-tag :color="cadFormatColor(record.fileName)">{{ cadFormatLabel(record.fileName) }}</a-tag>
-                    <span :title="record.fileName">{{ record.fileName }}</span>
+                    <!-- CAD 文件名统一做成超链接：装配体 / 零件都进同一详情弹窗（装配树 / 详情 / 修改历史） -->
+                    <a
+                      v-if="record.engDocOid && record.fileName"
+                      class="pl-code-link"
+                      title="查看详情"
+                      @click="openCadDetail(record)"
+                    >{{ record.fileName }}</a>
+                    <span v-else :title="record.fileName">{{ record.fileName }}</span>
                   </div>
                   <div class="pl-cad-sub">{{ formatSize(record.fileSize) }}</div>
                 </template>
                 <template v-else-if="column.key === 'checkout'">
-                  <a-tooltip v-if="record.checkedOut" placement="top">
-                    <template #title>
-                      <div>检出人: {{ record.checkedOutBy || '-' }}</div>
-                      <div v-if="record.checkedOutComment">注释: {{ record.checkedOutComment }}</div>
-                    </template>
-                    <a-tag color="orange" size="small">已检出: {{ record.checkedOutBy }}</a-tag>
+                  <a-tooltip :title="record.checkedOut ? `已检出: ${record.checkedOutBy || '-'}${record.checkedOutComment ? ' · ' + record.checkedOutComment : ''}` : '已检入'" placement="top">
+                    <a-tag :color="statusColor(record.iterationStatus)" size="small">
+                      {{ cadLifecycleLabel(record.iterationStatus) }}
+                    </a-tag>
                   </a-tooltip>
-                  <a-tag v-else color="green" size="small">已检入</a-tag>
                 </template>
                 <template v-else-if="column.key === 'status'">
                   <a-tooltip :title="cadStatusMeta(record).tip || undefined">
@@ -440,11 +444,13 @@
                         </a-menu-item>
                         <a-menu-item key="download"><DownloadOutlined /> 下载数模</a-menu-item>
                         <a-menu-item key="downloadAssembly"><GoldOutlined /> 下载装配数模</a-menu-item>
+                        <a-menu-item key="history" :disabled="!record.engDocOid"><HistoryOutlined /> 查看历史版本</a-menu-item>
                         <a-menu-divider />
                         <a-menu-item v-if="!record.checkedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
                         <a-menu-item v-if="canUndoCheckout(record)" key="checkin"><CheckOutlined /> 检入</a-menu-item>
                         <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout"><RollbackOutlined /> 撤销检出</a-menu-item>
                         <a-menu-divider />
+                        <a-menu-item key="startProcess"><AuditOutlined /> 启动结构评审</a-menu-item>
                         <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
                         <a-menu-item v-if="cadViewerAvailable && isConvertibleSource(record) && !record.status" key="convert">
                           <ExperimentOutlined /> 生成轻量化预览
@@ -1462,8 +1468,10 @@
     <StartProcessModal
       v-model:visible="startProcessVisible"
       :business="startProcessTarget"
+      :initial-entities="startProcessEntities"
       :process-key="startProcessKey"
       :preset="startProcessPreset"
+      :title="startProcessTitle"
       @success="onProcessStarted"
     />
 
@@ -1473,6 +1481,88 @@
       :record="lifecycleTarget"
       @success="refreshObjectLists"
     />
+
+    <!-- CAD 详情弹窗：装配体 / 零件统一入口，三页签沿用 Part 详情的信息口径 -->
+    <a-modal
+      v-model:open="cadDetailOpen"
+      :title="cadDetailTitle"
+      width="900px"
+      :footer="null"
+      :body-style="{ padding: '12px 16px', height: '560px' }"
+      destroy-on-close
+    >
+      <a-tabs v-model:activeKey="cadDetailTab" size="small" style="height:100%">
+        <a-tab-pane key="tree" tab="装配树">
+          <div style="height:100%;overflow:auto">
+            <a-spin v-if="structureLoading" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center" />
+            <a-alert v-else-if="structureError" type="warning" show-icon :message="structureError" />
+            <EngDocMemberTree v-else-if="structureRoot" :root="structureRoot" style="height:100%" />
+            <a-empty v-else description="暂无装配结构数据" />
+          </div>
+        </a-tab-pane>
+        <a-tab-pane key="detail" tab="详情">
+          <div style="height:100%;overflow:auto">
+            <a-spin v-if="cadDetailLoading" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center" />
+            <a-alert v-else-if="cadDetailError" type="warning" show-icon :message="cadDetailError" />
+            <a-descriptions v-else size="small" :column="2" bordered>
+              <a-descriptions-item label="工程数据">{{ cadDetailDoc?.code || cadDetailRecord?.engDocNumber || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="名称">{{ cadDetailDoc?.name || cadDetailRecord?.engDocName || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="类型">{{ cadDetailDoc?.typeDefinitionName || cadDetailRecord?.cadType || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="版本">{{ cadDetailDoc?.displayVersion || cadDetailRecord?.iterationVersion || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="CAD 文件">{{ cadDetailRecord?.fileName || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="文件大小">{{ formatSize(cadDetailRecord?.fileSize) }}</a-descriptions-item>
+              <a-descriptions-item label="生命周期">
+                <a-tag :color="statusColor(cadDetailDoc?.statusCode || cadDetailRecord?.iterationStatus)" size="small">
+                  {{ cadDetailDoc?.statusName || cadDetailDoc?.statusCode || cadDetailRecord?.iterationStatus || '-' }}
+                </a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="检出状态">
+                <a-tag v-if="cadDetailRecord?.checkedOut" color="orange" size="small">已检出: {{ cadDetailRecord.checkedOutBy }}</a-tag>
+                <a-tag v-else color="green" size="small">已检入</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="创建人">{{ cadDetailDoc?.creator || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="创建时间">{{ cadDetailDoc?.createdAt || '-' }}</a-descriptions-item>
+            </a-descriptions>
+          </div>
+        </a-tab-pane>
+        <a-tab-pane key="history" tab="修改历史">
+          <div style="height:100%;overflow:auto">
+            <a-spin v-if="cadDetailHistoryLoading" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center" />
+            <a-table
+              v-else
+              :columns="historyColumns"
+              :data-source="cadDetailHistory"
+              :pagination="false"
+              row-key="oid"
+              size="small"
+              :scroll="{ y: 400 }"
+            >
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.key === 'displayVersion'">
+                  <a-tag color="blue">{{ record.displayVersion || '-' }}</a-tag>
+                </template>
+                <template v-else-if="column.key === 'status'">
+                  <a-tag :color="statusColor(record.status?.code)" size="small">
+                    {{ record.status?.displayName || record.status?.code || '-' }}
+                  </a-tag>
+                </template>
+                <template v-else-if="column.key === 'latest'">
+                  <a-tag v-if="record.latest" color="green" size="small">最新</a-tag>
+                  <span v-else style="color:#bfbfbf">-</span>
+                </template>
+                <template v-else-if="column.key === 'checkout'">
+                  <a-tag v-if="record.checkedOut" color="orange" size="small">已检出: {{ record.checkedOutBy || '-' }}</a-tag>
+                  <a-tag v-else color="green" size="small">已检入</a-tag>
+                </template>
+                <template v-else-if="column.key === 'createdAt'">
+                  <span style="font-size:12px;color:#8c8c8c">{{ record.createdAt ? String(record.createdAt).substring(0,19).replace('T',' ') : '-' }}</span>
+                </template>
+              </template>
+            </a-table>
+          </div>
+        </a-tab-pane>
+      </a-tabs>
+    </a-modal>
   </div>
 </template>
 
@@ -1498,7 +1588,8 @@ import { getProductLine, getProductLineChildren, getProductLineStats, getFolderT
          // 工程数据（ENG_DOCUMENT）的检出三兄弟：数模列表的行对象是 EPMDocument，不是 DOCUMENT
          checkoutEngineeringDocument, checkinEngineeringDocument, undoCheckoutEngineeringDocument,
          getStages, getFolderDocumentDetails, getDocumentDownloadUrl, createPart, createFunctional, getTypeDefinitionTree, getPartsByFolder, deletePart, deletePartLatestIteration, renamePart, saveAsPart, movePart,
-         getPartIterations, getDocumentIterations, getClassification, getClassificationIBAs,
+         getPartIterations, getDocumentIterations, getEngineeringDocument, getEngineeringDocumentIterations,
+         getClassification, getClassificationIBAs,
          updatePart, updateDocument, getProductLineTree, getProductModels, getResourceChildren,
          getLibraryCategoryTree, getElectronicComponentContext, getPackageSymbolContext,
          reviseObject, resolveReviseEntityType, resolveEntityApiPath,
@@ -1518,6 +1609,8 @@ import DeliverableArtifactModal from '@/components/DeliverableArtifactModal.vue'
 import StartProcessModal from '@/components/StartProcessModal.vue'
 import SetLifecycleStateModal from '@/components/SetLifecycleStateModal.vue'
 import MethodologyInstancePanel from '@/components/MethodologyInstancePanel.vue'
+import EngDocMemberTree from '@/components/cad/EngDocMemberTree.vue'
+import { getEngDocMemberTree } from '@/api'
 import { useCapabilities } from '@/composables/useCapabilities'
 import { recordOperation } from '@/composables/useActivity'
 import { registerDynamicStages } from '@/utils/stageDefs'
@@ -1628,7 +1721,7 @@ function canUpgradeToGenPart(record) {
 const bomMaterialColumns = [
   { title: '', dataIndex: 'checkedOut', key: 'checkout_status', width: 32, align: 'center' },
   // 缩略图放最前（与「产品数模」同口径）：扫列表先认形状，再看编码/版本
-  { title: '缩略图', key: 'thumb', width: 64 },
+  { title: '', key: 'thumb', width: 64 },
   // 层级：按同名根件的 BOM 递归展开（0=根、1=子、2=孙…），父件编码在 tooltip 里
   { title: '层级', key: 'level', width: 68, align: 'center' },
   { title: '编码', dataIndex: 'code', key: 'code', width: 110 },
@@ -1637,7 +1730,6 @@ const bomMaterialColumns = [
   { title: '版本', dataIndex: 'displayVersion', key: 'displayVersion', width: 60 },
   { title: '单位', dataIndex: 'unit', key: 'unit', width: 50 },
   { title: '生命周期', key: 'status', width: 90 },
-  { title: '检出', key: 'checkout', width: 80 },
   { title: '操作', key: 'action', width: 88, fixed: 'right' },
 ]
 
@@ -1664,13 +1756,12 @@ const cadSubmitting = ref('')
 
 const cadModelColumns = [
   // 缩略图放最前：用户扫列表时先认形状，再看编码/版本 —— 和文件管理器一个道理
-  { title: '缩略图', key: 'thumb', width: 72 },
+  { title: '', key: 'thumb', width: 72 },
   { title: '工程数据', key: 'doc', width: 240, ellipsis: true },
   { title: '数模文件', key: 'file', ellipsis: true },
   { title: '版本', dataIndex: 'iterationVersion', key: 'version', width: 80 },
-  // 检出状态与物料清单同口径（挂在迭代上）：检出 = 独占编辑锁，
-  // 不显示的话用户会去点一个注定失败的编辑动作
-  { title: '检出', key: 'checkout', width: 130 },
+  // 生命周期状态（挂在工程数据迭代上）；检出信息仍保留在单元格悬停提示里
+  { title: '生命周期状态', key: 'checkout', width: 130 },
   { title: '轻量化状态', key: 'status', width: 130 },
   { title: '模型信息', key: 'model', width: 150 },
   { title: '操作', key: 'action', width: 150 },
@@ -1816,13 +1907,15 @@ function formatCount(n) {
  * 幂等：源文件内容未变且已有成功产物时后端直接复用，所以"生成预览"重复点也安全。
  */
 async function convertCad(record) {
-  if (!record?.iterationOid || !record?.sourceCkfileOid) return
+  // 3D 检入：轻量化源是 STEP；旧数据没有 STEP 字段时回退到源文件
+  const convertSource = record?.stepCkfileOid || record?.sourceCkfileOid
+  if (!record?.iterationOid || !convertSource) return
   if (cadSubmitting.value) return
-  cadSubmitting.value = record.sourceCkfileOid
+  cadSubmitting.value = convertSource
   try {
     const res = await convertCadModel({
       engDocIterationOid: record.iterationOid,
-      sourceCkfileOid: record.sourceCkfileOid
+      sourceCkfileOid: convertSource
     })
     if (res.code !== 200) {
       message.error(res.message || '提交转换失败')
@@ -1874,7 +1967,7 @@ async function batchConvertCad() {
   try {
     const items = cadSelectedRows.value.map((r) => ({
       iterationOid: r.iterationOid,
-      ckfileOid: r.sourceCkfileOid
+      ckfileOid: r.stepCkfileOid || r.sourceCkfileOid
     }))
     const res = await convertCadBatch(items)
     if (res.code !== 200) {
@@ -1980,6 +2073,9 @@ function handleCadModelAction({ key }, record) {
     case 'downloadAssembly':
       downloadCadAssembly()
       break
+    case 'history':
+      openHistoryModal(asEngDoc(record))
+      break
     case 'checkout':
       // 用 engDocOid / engDocNumber：行的 oid 是源文件 oid（row-key=sourceCkfileOid），
       // code/name 也要换成工程数据的，否则提示语里会冒出 "undefined undefined"
@@ -1999,6 +2095,9 @@ function handleCadModelAction({ key }, record) {
       break
     case 'undoCheckout':
       undoCheckoutRecord(asEngDoc(record))
+      break
+    case 'startProcess':
+      openCadStartProcess(record)
       break
     case 'lifecycle':
       openLifecycle({
@@ -2029,6 +2128,83 @@ function asEngDoc(record) {
   }
 }
 
+/** 是否装配体数模（.asm / cadType=ASM） */
+function isAssemblyCad(record) {
+  if (!record) return false
+  const t = String(record.cadType || '').trim().toUpperCase()
+  if (t === 'ASM' || t === 'ASSEMBLY') return true
+  return String(record.fileName || '').toLowerCase().endsWith('.asm')
+}
+
+/** 递归展开 member_link 树的子孙节点（不含 root） */
+function flattenCadMembers(node, out = []) {
+  if (!node) return out
+  for (const child of node.children || []) {
+    out.push(child)
+    flattenCadMembers(child, out)
+  }
+  return out
+}
+
+/**
+ * 产品数模行「启动流程」。
+ *
+ * <p>业务对象是数模背后的工程数据（ENG_DOCUMENT），由共享弹框按「类型 + 状态」
+ * 解析该发哪条流程。选中的若是装配体，则把它 member_link 下的子孙零件 / 子装配
+ * 一起放进初始批次 —— 评审一次覆盖整套结构，不用手工逐个搜索添加。
+ */
+async function openCadStartProcess(record) {
+  if (!record?.engDocOid) {
+    message.warning('该数模未关联工程数据，无法发起流程')
+    return
+  }
+  const head = {
+    ...asEngDoc(record),
+    typeDefinitionCode: 'ENG_DOCUMENT',
+    typeDefinitionName: '工程数据',
+    statusCode: record.iterationStatus || record.statusCode,
+    statusName: record.iterationStatusName,
+    lifecycleTemplateIterationOid: record.lifecycleTemplateIterationOid || null,
+  }
+
+  const extraEntities = []
+  if (isAssemblyCad(record) && record.iterationOid) {
+    const loadingKey = 'cadProcessMembers'
+    message.loading({ content: '正在加载装配子件...', key: loadingKey, duration: 0 })
+    try {
+      const res = await getEngDocMemberTree(record.iterationOid, 10)
+      const descendants = flattenCadMembers(res?.data || null)
+        .filter((n) => n?.engDocOid && n.engDocOid !== record.engDocOid)
+      const unique = [...new Map(descendants.map((n) => [n.engDocOid, n])).values()]
+      const details = await Promise.all(unique.map(async (node) => {
+        try {
+          const detail = await getEngineeringDocument(node.engDocOid)
+          const data = detail?.code === 200 ? (detail.data || detail) : null
+          return {
+            oid: node.engDocOid,
+            code: data?.code || node.code,
+            name: data?.name || node.cadName || node.name || node.fileName,
+            typeDefinitionCode: 'ENG_DOCUMENT',
+            typeDefinitionName: '工程数据',
+            statusCode: data?.statusCode,
+            statusName: data?.statusName,
+            lifecycleTemplateIterationOid: data?.lifecycleTemplateIterationOid || null,
+          }
+        } catch {
+          return null
+        }
+      }))
+      extraEntities.push(...details.filter(Boolean))
+    } catch {
+      message.warning('装配子件加载失败，仅发起当前装配体')
+    } finally {
+      message.destroy(loadingKey)
+    }
+  }
+
+  openStartProcess(head, extraEntities, '启动结构评审')
+}
+
 // ---- 三维浏览：跳独立页面 ----
 /**
  * 三维浏览不再开弹窗。
@@ -2050,6 +2226,89 @@ function openCadView(record) {
       fileOid: record.sourceCkfileOid || undefined
     }
   })
+}
+
+// ==================== CAD 详情弹窗（装配树 / 详情 / 修改历史） ====================
+const cadDetailOpen = ref(false)
+const cadDetailTitle = ref('')
+const cadDetailTab = ref('tree')
+const cadDetailRecord = ref(null)
+const cadDetailDoc = ref(null)
+const cadDetailLoading = ref(false)
+const cadDetailError = ref('')
+const cadDetailHistory = ref([])
+const cadDetailHistoryLoading = ref(false)
+const structureRoot = ref(null)
+const structureLoading = ref(false)
+const structureError = ref('')
+
+/**
+ * 打开 CAD 详情：装配体和零件共用同一个弹窗。
+ * 三个页签分别取 member_link 结构、工程数据 master 详情、工程数据迭代历史。
+ * 三路请求互不阻塞 —— 某一路失败只让对应页签给出提示，不影响另外两路。
+ */
+function openCadDetail(record) {
+  if (!record?.engDocOid) {
+    message.warning('该数模未关联工程数据，无法查看详情')
+    return
+  }
+  cadDetailRecord.value = record
+  cadDetailTitle.value = `${record.fileName || '数模'}${record.iterationVersion ? ' · ' + record.iterationVersion : ''}`
+  cadDetailTab.value = 'tree'
+  cadDetailOpen.value = true
+
+  structureRoot.value = null
+  structureError.value = ''
+  cadDetailDoc.value = null
+  cadDetailError.value = ''
+  cadDetailHistory.value = []
+
+  if (!record.iterationOid) {
+    structureError.value = '该数模缺少迭代标识，无法查询装配结构。'
+    structureLoading.value = false
+  } else {
+    structureLoading.value = true
+    getEngDocMemberTree(record.iterationOid, 10)
+      .then((res) => {
+        structureRoot.value = res?.data || null
+        if (!structureRoot.value) structureError.value = '装配结构树数据为空。'
+      })
+      .catch((e) => {
+        structureError.value = '装配结构树加载失败：' + (e?.message || e)
+      })
+      .finally(() => {
+        structureLoading.value = false
+      })
+  }
+
+  cadDetailLoading.value = true
+  getEngineeringDocument(record.engDocOid)
+    .then((res) => {
+      if (res?.code === 200 && res.data) cadDetailDoc.value = res.data
+      else cadDetailError.value = res?.message || '详情加载失败'
+    })
+    .catch((e) => {
+      cadDetailError.value = e?.message || '详情加载失败'
+    })
+    .finally(() => {
+      cadDetailLoading.value = false
+    })
+
+  cadDetailHistoryLoading.value = true
+  getEngineeringDocumentIterations(record.engDocOid)
+    .then((res) => {
+      const list = res?.data || res || []
+      cadDetailHistory.value = (Array.isArray(list) ? list : []).map((it) => ({
+        ...it,
+        displayVersion: it.displayVersion || (it.revision ? `${it.revision}.${it.iteration}` : '-'),
+      }))
+    })
+    .catch(() => {
+      cadDetailHistory.value = []
+    })
+    .finally(() => {
+      cadDetailHistoryLoading.value = false
+    })
 }
 
 /**
@@ -2084,8 +2343,8 @@ function openCreateEngDocument() {
   const defaultOwner = line.value?.oid || ''
   engDocDefaultOwnerOid = defaultOwner
   engDocForm.value = {
-    // 与「新建文档」同一容器口径：型号页的工程数据落在父系列上
-    containerOid: (isModel ? (line.value?.parentOid || line.value?.oid) : line.value?.oid) || undefined,
+    // 数模工程数据归属当前节点：型号页落在型号自身，系列页落在系列自身
+    containerOid: line.value?.oid || undefined,
     containerType: isModel ? 'PRODUCT_MODEL' : 'PRODUCT_LINE',
     stageOid: activeStage.value || stageDefs.value[0]?.oid || undefined,
     folderOid: selectedFolder.value?.oid || undefined,
@@ -2130,7 +2389,7 @@ async function confirmEngDocument() {
   payload.typeDefinitionCode = payload.typeDefinitionCode || 'ENG_DOCUMENT'
   // 「所属产品」是 product-select 绑 ownerOid：用户改选后要真的落到容器列，
   // 否则下拉改了、存下来的还是打开弹窗时的容器（显示与保存不一致）。
-  // 没改过就保持页面口径（型号页落在父系列上）。
+  // 没改过就保持页面口径（型号页落在型号自身）。
   const pickedOwner = engDocForm.value.ownerOid || engDocForm.value.productOid || ''
   const pickedType = engDocForm.value.containerType || engDocForm.value.productType ||
     (line.value?.nodeType === 'PRODUCT_MODEL' ? 'PRODUCT_MODEL' : 'PRODUCT_LINE')
@@ -2177,6 +2436,10 @@ const CONVERTIBLE_EXT = ['.step', '.stp', '.iges', '.igs', '.stl']
  * 转换器读不了，提交只会得到一条"不支持的格式"。
  */
 function isConvertibleSource(record) {
+  // 3D 检入后：源文件是 CAD 原生 prt/asm，轻量化实际读的是同源 STEP。
+  // 优先按 STEP 判定；旧数据没有 STEP 字段时回退到源文件（兼容历史 STEP 归档）。
+  const stepName = String(record?.stepFileName || '').toLowerCase()
+  if (stepName) return CONVERTIBLE_EXT.some(ext => stepName.endsWith(ext))
   const name = String(record?.fileName || '').toLowerCase()
   return CONVERTIBLE_EXT.some(ext => name.endsWith(ext))
 }
@@ -2190,7 +2453,8 @@ function isConvertibleSource(record) {
  */
 async function autoConvertEngDocument(created, sourceCkfileOid) {
   const iterationOid = created?.iterationOid
-  const ckfileOid = sourceCkfileOid || created?.ckfileOid
+  // 3D 检入返回的 stepCkfileOid 是轻量化实际源；页面表单上传时用它自身的文件
+  const ckfileOid = created?.stepCkfileOid || sourceCkfileOid || created?.ckfileOid
   if (!iterationOid || !ckfileOid || !cadViewerAvailable.value) return
   try {
     const info = await getCKFile(ckfileOid)
@@ -2939,7 +3203,6 @@ const mixedColumns = [
   { title: '版本', dataIndex: 'displayVersion', key: 'displayVersion', width: 60 },
   { title: '单位', dataIndex: 'unit', key: 'unit', width: 50 },
   { title: '生命周期', key: 'status', width: 90 },
-  { title: '检出', key: 'checkout', width: 80 },
   { title: '操作', key: 'action', width: 88, fixed: 'right' }
 ]
 
@@ -3448,10 +3711,22 @@ async function confirmSaveAs() {
   }
 }
 
-/** 生命周期状态颜色 */
+/** 生命周期状态颜色（补齐工程数据 STANDARD 模板的 DRAFT / WORKING / PUBLISHED） */
 function statusColor(code) {
-  const map = { DRAFT: 'default', INWORK: 'processing', REVIEW: 'warning', APPROVED: 'success', RELEASED: 'blue', OBSOLETE: 'error' }
+  const map = {
+    DRAFT: 'default', INWORK: 'processing', WORKING: 'processing', REVIEW: 'warning',
+    APPROVED: 'success', PUBLISHED: 'success', RELEASED: 'blue', OBSOLETE: 'error',
+  }
   return map[code] || 'default'
+}
+
+/** 生命周期状态显示名：列表行只给 code，这里按工程数据 STANDARD 模板补中文 */
+function cadLifecycleLabel(code) {
+  const map = {
+    DRAFT: '草稿', INWORK: '工作中', WORKING: '工作中', REVIEW: '评审中',
+    APPROVED: '已批准', PUBLISHED: '已发布', RELEASED: '已发布', OBSOLETE: '已废弃',
+  }
+  return map[code] || code || '-'
 }
 
 // ==================== 文档详情查看器 ====================
@@ -3539,8 +3814,12 @@ async function confirmCheckout() {
 /* ==================== 发起流程（共享弹框） ==================== */
 
 const startProcessVisible = ref(false)
-/** 传给共享弹框的业务对象 */
+/** 传给共享弹框的业务对象（list 的第一条 = 起点对象） */
 const startProcessTarget = ref(null)
+/** 初始批次：装配体发起时含自身 + 全部子孙件；其它入口为空，由弹框回退到单条 */
+const startProcessEntities = ref([])
+/** 弹框标题：数模入口显示「启动结构评审」，其余入口沿用默认「发起流程」 */
+const startProcessTitle = ref('发起流程')
 /**
  * 直传流程 key（阶段门 / 评审行专用）。
  *
@@ -3635,11 +3914,12 @@ function doOpenGateProcess(record) {
  * {@link StartProcessModal} 里，本页只负责把当前业务对象传进去
  * —— 零组件 / 文档 / 工程数据共用同一套交互。
  */
-function openStartProcess(record) {
+function openStartProcess(record, extraEntities = [], title = '发起流程') {
   // 普通入口：清掉上一个门/评审行留下的直传 key 与申请单预设，走回"按类型 + 状态解析"
   startProcessKey.value = ''
   startProcessPreset.value = null
-  startProcessTarget.value = {
+  startProcessTitle.value = title
+  const head = {
     oid: record.oid,
     name: record.name || record.code,
     code: record.code || record.number,
@@ -3651,8 +3931,10 @@ function openStartProcess(record) {
     // 生命周期模板子版本（解析该发哪个流程用）
     lifecycleTemplateIterationOid: record.lifecycleTemplateIterationOid || null,
   }
+  startProcessTarget.value = head
+  startProcessEntities.value = [head, ...(extraEntities || [])]
   startProcessVisible.value = true
-  }
+}
 
   // ==================== 设置生命周期状态 ====================
 
@@ -4097,7 +4379,9 @@ async function openCompareModal() {
 
 async function openHistoryModal(record) {
   const isPart = record.entityType === 'PART'
-  historyTitle.value = `${isPart ? '零组件' : '文档'}历史版本：${record.code || ''} ${record.name || ''}`
+  const isEngDoc = record.entityType === 'ENG_DOCUMENT'
+  const entityLabel = isPart ? '零组件' : isEngDoc ? '工程数据' : '文档'
+  historyTitle.value = `${entityLabel}历史版本：${record.code || ''} ${record.name || ''}`
   historyModalVisible.value = true
   historyLoading.value = true
   historyData.value = []
@@ -4106,7 +4390,9 @@ async function openHistoryModal(record) {
   try {
     const res = isPart
       ? await getPartIterations(record.oid)
-      : await getDocumentIterations(record.oid)
+      : isEngDoc
+        ? await getEngineeringDocumentIterations(record.oid)
+        : await getDocumentIterations(record.oid)
     const list = res?.data || res || []
     historyData.value = (Array.isArray(list) ? list : []).map(it => ({
       ...it,

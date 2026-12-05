@@ -34,6 +34,15 @@ public class CheckoutVO {
     /** 跳转路径 */
     private String linkPath;
 
+    /** 数模源文件 ckfile oid（用于增量下载/更新） */
+    private String ckfileOid;
+    /** 数模源文件名 */
+    private String fileName;
+    /** 数模源文件 SHA-256 指纹 */
+    private String digest;
+    /** CAD 缩略图 ckfile oid，走 /api/ckfiles/{oid}/stream 取图 */
+    private String thumbnailCkfileOid;
+
     // ==================== Getters & Setters ====================
 
     public String getOid() { return oid; }
@@ -60,4 +69,14 @@ public class CheckoutVO {
     public void setStatusName(String statusName) { this.statusName = statusName; }
     public String getLinkPath() { return linkPath; }
     public void setLinkPath(String linkPath) { this.linkPath = linkPath; }
+
+    public String getCkfileOid() { return ckfileOid; }
+    public void setCkfileOid(String ckfileOid) { this.ckfileOid = ckfileOid; }
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+    public String getDigest() { return digest; }
+    public void setDigest(String digest) { this.digest = digest; }
+
+    public String getThumbnailCkfileOid() { return thumbnailCkfileOid; }
+    public void setThumbnailCkfileOid(String thumbnailCkfileOid) { this.thumbnailCkfileOid = thumbnailCkfileOid; }
 }

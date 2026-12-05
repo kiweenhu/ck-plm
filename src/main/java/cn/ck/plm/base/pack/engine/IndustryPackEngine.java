@@ -129,6 +129,11 @@ public class IndustryPackEngine {
         // SOFT_TYPE / STAGE / GATE / DELIVERABLE …）—— 供 Installer 预演时判前置依赖是否就绪
         //（如软类型判父类型、检查规则判被引用的阶段/门/交付件）
         Map<String, Set<String>> chainDeclaredCodes = new HashMap<>();
+        // 先把**整条链**（含子包自己）的声明收全，再开始装：
+        //   父包安装时就能知道"这个类型的页面布局被链上某个包显式声明过"，
+        //   从而不去用 byHost 通用布局覆盖它（否则 platform-base 的 ENG_DOCUMENT 兜底
+        //   会和 electronics-core 的 SYMBOL/FOOTPRINT 专用布局来回翻，永远"内容有变化"）。
+        preCollectChainDeclaredCodes(packId, new HashSet<>(), chainDeclaredCodes);
         if (dryRun) {
             installRecursive(packId, tenantOid, params, true, new HashSet<>(), reports, chainDeclaredCodes);
             return reports;
@@ -551,6 +556,30 @@ public class IndustryPackEngine {
      * <p>失败只告警不抛：包是数据，读不动不该让装包挂掉；表现为预演里少数依赖判"未就绪"，
      * 比整场预演失败更好定位。
      */
+    /**
+     * 沿 {@code basePack} 链把**所有包**（含当前包自己）的声明先收一遍。
+     *
+     * <p>与 {@link #installRecursive} 里边装边收的区别：那时父包先装、只能看到父包的声明；
+     * 而"父包的 byHost 通用布局要不要落到某类型"取决于**整条链**里有没有包显式声明该类型的布局
+     * （典型：platform-base 的 ENG_DOCUMENT 兜底 vs electronics-core 的 SYMBOL/FOOTPRINT 专用）。
+     * 所以先收全，再装。
+     */
+    private void preCollectChainDeclaredCodes(String packId, Set<String> visited,
+                                              Map<String, Set<String>> into) {
+        if (packId == null || !visited.add(packId)) {
+            return;
+        }
+        PackSource source = loader.find(packId);
+        if (source == null || source.getManifest() == null) {
+            return;
+        }
+        String basePack = source.getManifest().getBasePackId();
+        if (basePack != null) {
+            preCollectChainDeclaredCodes(basePack, visited, into);
+        }
+        collectDeclaredCodes(source, into);
+    }
+
     private void collectDeclaredCodes(PackSource source, Map<String, Set<String>> into) {
         if (source == null || source.getManifest() == null || source.getManifest().getResources() == null) {
             return;
@@ -572,9 +601,32 @@ public class IndustryPackEngine {
                         target.add(code.trim());
                     }
                 }
+                // SOFT_TYPE 文件里还夹着 pageLayouts.byCode —— 那是"本包对某类型的布局做了显式声明"。
+                // 收成 PAGE_LAYOUT 键：byHost 阶段据此跳过，不拿宿主通用布局去盖别人的专用布局。
+                if ("SOFT_TYPE".equals(type)) {
+                    collectLayoutOwners(json, into);
+                }
             } catch (Exception e) {
                 log.warn("读取 {} 的 {} 声明失败（预演时依赖判定会偏保守）: {}",
                         source.getId(), type, e.getMessage());
+            }
+        }
+    }
+
+    /** 从 softtypes.json 的 {@code pageLayouts.byCode} 里取出"布局被显式声明"的类型码，收进 PAGE_LAYOUT 键 */
+    private void collectLayoutOwners(Map<String, Object> json, Map<String, Set<String>> into) {
+        Object layouts = json.get("pageLayouts");
+        if (!(layouts instanceof Map)) {
+            return;
+        }
+        Object byCode = ((Map<?, ?>) layouts).get("byCode");
+        if (!(byCode instanceof Map)) {
+            return;
+        }
+        Set<String> owners = into.computeIfAbsent("PAGE_LAYOUT", k -> new HashSet<>());
+        for (Object code : ((Map<?, ?>) byCode).keySet()) {
+            if (code != null && !String.valueOf(code).trim().isEmpty()) {
+                owners.add(String.valueOf(code).trim());
             }
         }
     }

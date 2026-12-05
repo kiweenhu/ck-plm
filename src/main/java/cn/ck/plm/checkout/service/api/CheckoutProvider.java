@@ -33,4 +33,13 @@ public interface CheckoutProvider {
 
     /** 取消检出（撤销检出，不保留修改） */
     void undoCheckout(String entityOid, String user);
+
+    /**
+     * 取消单个实体的检出（不级联子件）。检入流程中「未修改」模型使用，
+     * 避免级联撤销把其它已修改子件的检出副本一起删除。
+     * 默认回退到 undoCheckout；需要非级联语义的 Provider 覆盖此方法。
+     */
+    default void undoCheckoutSingle(String entityOid, String user) {
+        undoCheckout(entityOid, user);
+    }
 }

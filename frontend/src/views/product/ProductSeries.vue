@@ -869,7 +869,7 @@ const DEFAULT_LIST_COLUMNS = [
   // 换成「上市时间」与「目标成本」—— 这两个才是经营上会被追问的数
   { title: '上市时间', key: 'targetLaunchDate', width: 120 },
   { title: '目标成本', key: 'targetCost', width: 140 },
-  { title: '缩略图', key: 'thumbnail', width: 100 },
+  { title: '', key: 'thumbnail', width: 100 },
   { title: '团队', key: 'team', width: 90 },
   { title: '创建时间', key: 'createdAt', width: 170 },
   { title: '操作', key: 'action', width: 150 },

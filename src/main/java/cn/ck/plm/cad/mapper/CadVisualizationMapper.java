@@ -55,19 +55,20 @@ public interface CadVisualizationMapper {
      * 这个从容器出发把"这个产品有哪些数模、各自转到哪一步了"一次捞全，避免前端 N+1。
      *
      * <p>口径：{@code ck_eng_document}（工程数据 / EPMDocument）的最新迭代主文件后缀属于
-     * STEP/IGES/STL 白名单，且工程数据归属该容器（自身 / 父系列 / 下属型号）。
+     * STEP/IGES/STL 白名单，且工程数据归属当前容器<b>及其下属层级</b>（子系列 / 型号）。
      * 不是通用文档 {@code ck_document} —— 数模必须挂在 EPMDocument 上才带 CAD 专有属性。
      *
      * <p>没有转换记录的行也要返回（状态为空 = 未转换），
      * 否则用户看到的是"这个产品没有数模"，而不是"有数模但还没生成预览"。
      */
-    List<ContainerCadModelVO> selectModelsByContainer(@Param("containerOid") String containerOid);
+    List<ContainerCadModelVO> selectModelsByContainer(@Param("containerOid") String containerOid,
+                                                      @Param("tenantOid") String tenantOid);
 
     /**
      * 零件版本 → 它关联的工程数据上可轻量化的数模 + 最近一次转换状态
      * （零件详情 / BOM 右侧「轻量化」页签的数据源）。
      *
-     * <p>与 {@link #selectModelsByContainer(String)} 的分工：那个按容器列全部数模，
+     * <p>与 {@link #selectModelsByContainer(String, String)} 的分工：那个按容器列全部数模，
      * 这个回答"<b>这一个零件版本</b>的三维长什么样、能不能预览"。
      *
      * <p><b>为什么按零件主对象兜底</b>：工程数据关联记在<b>零件迭代</b>上（EPMBuildRule），
@@ -88,7 +89,7 @@ public interface CadVisualizationMapper {
      *
      * <p><b>工程数据被检出也要给图</b>：检出会新建迭代 +1 并继承同一个 {@code ckfile_oid}，
      * 而转换记录挂在被检出的那一版上 —— 只按迭代精确匹配的话，一检出物料清单的缩略图就空了。
-     * 所以与 {@link #selectModelsByContainer(String)} 同口径：先取本迭代的记录，
+     * 所以与 {@link #selectModelsByContainer(String, String)} 同口径：先取本迭代的记录，
      * 没有才沿 {@code derived_from_oid} 复用，且要求两版 {@code ckfile_oid} 相同（换了文件必须重新转换）。
      *
      * <p>返回 {@code [{partIterationOid, thumbnailCkfileOid}]}；一个迭代可能有多条转换记录
@@ -105,7 +106,7 @@ public interface CadVisualizationMapper {
     /**
      * 「数模转换中心」分页查询 —— <b>跨容器、跨人</b>的全局队列视图。
      *
-     * <p>与 {@link #selectModelsByContainer(String)} 的分工：那个回答"这个产品有哪些数模"，
+     * <p>与 {@link #selectModelsByContainer(String, String)} 的分工：那个回答"这个产品有哪些数模"，
      * 这个回答"全公司现在有多少张图在排队/在转/昨天那批转完了没"。
      * 批量提交之后，后者才是操作员真正盯着的页面。
      *

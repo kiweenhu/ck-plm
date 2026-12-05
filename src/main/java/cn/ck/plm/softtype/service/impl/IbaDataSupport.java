@@ -63,7 +63,7 @@ public class IbaDataSupport {
             "versionSort", "branchId", "deleteMark",
             // 类型 / 分类 / 文件
             "typeDefinitionCode", "typeDefinitionName", "clsOid", "classificationOid",
-            "ckfileOid", "attachmentOid",
+            "ckfileOid", "stepCkfileOid", "attachmentOid",
             // 容器 / 位置 / 属性
             "folderOid", "stageOid", "unit", "source", "location",
             // EngineeringDocumentIteration 的 CAD 专有属性与 2D 制图属性（真实列，勿误存为 IBA）

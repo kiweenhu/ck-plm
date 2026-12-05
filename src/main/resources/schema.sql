@@ -257,10 +257,13 @@ CREATE TABLE IF NOT EXISTS ck_number_segment (
 CREATE INDEX IF NOT EXISTS idx_number_segment_rule ON ck_number_segment(rule_code, sort_order);
 
 -- ==================== 视图定义 ====================
--- oid 为全局唯一主键，code 为业务唯一键
+-- oid 为全局唯一主键；业务唯一键是 (code, tenant_oid)。
+-- ★ 视图自 2026-10-11 起按租户隔离（见 TenantStatementInterceptor 的说明），
+--   每个租户各拿一份 Design / Manufacturing / Service，所以 code 不能再全局唯一 ——
+--   否则第二个租户插同一 code 时直接撞 ck_view_code_key（历史缺陷，2026-11-21 修）。
 CREATE TABLE IF NOT EXISTS ck_view (
     oid         CHAR(36)     PRIMARY KEY,
-    code        VARCHAR(50)  NOT NULL UNIQUE,
+    code        VARCHAR(50)  NOT NULL,
     name        VARCHAR(100) NOT NULL,
     description VARCHAR(500),
     sort_order  INTEGER      NOT NULL DEFAULT 0,
@@ -269,16 +272,25 @@ CREATE TABLE IF NOT EXISTS ck_view (
     creator     VARCHAR(100),
     created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updater     VARCHAR(100),
-    updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_ck_view_code_tenant UNIQUE (code, tenant_oid)
 );
 
+-- 存量库迁移：把全局唯一键换成 (code, tenant_oid)。顺序不能反 ——
+-- 旧的两个单列外键依赖 ck_view_code_key 这个唯一索引，必须先解掉外键才能删唯一键。
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS ck_view_transition_from_view_code_fkey;
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS ck_view_transition_to_view_code_fkey;
+ALTER TABLE ck_view DROP CONSTRAINT IF EXISTS ck_view_code_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ck_view_code_tenant_idx ON ck_view(code, tenant_oid);
+
 -- ==================== 视图切换规则 ====================
--- oid 为全局唯一主键；from_view_code / to_view_code 引用 ck_view.code（唯一业务键）
+-- oid 为全局唯一主键；from/to 与 tenant_oid 组成复合外键引用 ck_view(code, tenant_oid)
+-- —— 视图按租户各存一份后，单靠 code 已无法定位到唯一行。
 -- 定义从 from_view_code 切换到 to_view_code 的规则
 CREATE TABLE IF NOT EXISTS ck_view_transition (
     oid                   CHAR(36)     PRIMARY KEY,
-    from_view_code        VARCHAR(50)  NOT NULL REFERENCES ck_view(code) ON DELETE CASCADE,
-    to_view_code          VARCHAR(50)  NOT NULL REFERENCES ck_view(code) ON DELETE CASCADE,
+    from_view_code        VARCHAR(50)  NOT NULL,
+    to_view_code          VARCHAR(50)  NOT NULL,
     condition_status      VARCHAR(50),   -- 需要满足的生命周期状态编码（为空=无条件）
     condition_view_latest BOOLEAN      NOT NULL DEFAULT TRUE,
     description           VARCHAR(500),
@@ -288,8 +300,23 @@ CREATE TABLE IF NOT EXISTS ck_view_transition (
     creator               VARCHAR(100),
     created_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updater               VARCHAR(100),
-    updated_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_ck_view_transition_from
+        FOREIGN KEY (from_view_code, tenant_oid) REFERENCES ck_view(code, tenant_oid) ON DELETE CASCADE,
+    CONSTRAINT fk_ck_view_transition_to
+        FOREIGN KEY (to_view_code, tenant_oid) REFERENCES ck_view(code, tenant_oid) ON DELETE CASCADE
 );
+
+-- 存量库迁移：旧的单列外键（引用 ck_view.code）在 code 不唯一后无法保留，换成复合外键。
+-- 先删后加，重跑无副作用（本表只存切换规则，行数极少）。
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS ck_view_transition_from_view_code_fkey;
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS ck_view_transition_to_view_code_fkey;
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS fk_ck_view_transition_from;
+ALTER TABLE ck_view_transition DROP CONSTRAINT IF EXISTS fk_ck_view_transition_to;
+ALTER TABLE ck_view_transition ADD CONSTRAINT fk_ck_view_transition_from
+    FOREIGN KEY (from_view_code, tenant_oid) REFERENCES ck_view(code, tenant_oid) ON DELETE CASCADE;
+ALTER TABLE ck_view_transition ADD CONSTRAINT fk_ck_view_transition_to
+    FOREIGN KEY (to_view_code, tenant_oid) REFERENCES ck_view(code, tenant_oid) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_vt_from_view ON ck_view_transition(from_view_code);
 CREATE INDEX IF NOT EXISTS idx_vt_from_to ON ck_view_transition(from_view_code, to_view_code);
@@ -831,6 +858,22 @@ CREATE TABLE IF NOT EXISTS ck_std_part_inbound_config (
 CREATE UNIQUE INDEX IF NOT EXISTS uk_std_part_inbound_config_tenant
     ON ck_std_part_inbound_config(tenant_oid);
 
+-- ==================== CAD 集成配置（一租户一行） ====================
+-- 「业务配置 → CAD 集成」的机械设计集成口径：自动构建 BOM 开关 + CAD→Part 属性映射。
+-- 映射以 JSON 文本存一列：条目数由企业自己定，不必为每个属性加数据库列。
+CREATE TABLE IF NOT EXISTS ck_cad_integration_config (
+    oid                   CHAR(36)  PRIMARY KEY,
+    auto_build_bom        BOOLEAN   NOT NULL DEFAULT FALSE,
+    attribute_mappings    TEXT      NOT NULL DEFAULT '[]',
+    tenant_oid            CHAR(36)  NOT NULL,
+    creator               VARCHAR(100),
+    created_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater               VARCHAR(100),
+    updated_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_cad_integration_config_tenant
+    ON ck_cad_integration_config(tenant_oid);
+
 -- ==================== 流程模板版本 ====================
 -- 来源：原先由 Java 启动初始化器在代码里建（DDL 已迁入本脚本）；唯一索引 uk_process_template_version 见文件末尾索引段。
 CREATE TABLE IF NOT EXISTS ck_process_template_version (
@@ -882,6 +925,7 @@ CREATE TABLE IF NOT EXISTS ck_eng_document_iteration (
     checked_out                      BOOLEAN      NOT NULL DEFAULT FALSE,
     checked_out_by                   VARCHAR(100),
     checked_out_comment              VARCHAR(1000),
+    checked_out_at                   TIMESTAMP,
     latest                           BOOLEAN      NOT NULL DEFAULT FALSE,
     derived_from_oid                 CHAR(36),
     derived_at                       TIMESTAMP,
@@ -891,6 +935,7 @@ CREATE TABLE IF NOT EXISTS ck_eng_document_iteration (
     branch_id                        VARCHAR(64),
     delete_mark                      BOOLEAN      NOT NULL DEFAULT FALSE,
     ckfile_oid                       CHAR(36),
+    step_ckfile_oid                  CHAR(36),
     cad_name                         VARCHAR(200),
     cad_type                         VARCHAR(30),
     cad_tool                         VARCHAR(100),
@@ -2073,6 +2118,7 @@ CREATE TABLE IF NOT EXISTS ck_file (
     file_size          BIGINT,
     storage_path       VARCHAR(500),
     mime_type          VARCHAR(100),
+    digest             VARCHAR(64),   -- 文件内容 SHA-256，增量检入指纹
     tenant_oid         CHAR(36),
     creator            VARCHAR(100),
     created_at         TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -3009,6 +3055,9 @@ CREATE INDEX IF NOT EXISTS idx_team_tenant           ON ck_team(tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_team_member_tenant    ON ck_team_member(tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_doc_tenant            ON ck_document(tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_di_tenant             ON ck_document_iteration(tenant_oid);
+-- 增量检入：文件 SHA-256 指纹（兼容已存在的数据库）
+ALTER TABLE ck_file ADD COLUMN IF NOT EXISTS digest VARCHAR(64);
+
 CREATE INDEX IF NOT EXISTS idx_file_tenant           ON ck_file(tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_att_tenant            ON ck_attachment(tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_media_tenant          ON ck_media(tenant_oid);
@@ -3776,3 +3825,68 @@ CREATE TABLE IF NOT EXISTS ck_drawing_forge_config (
     updater                   VARCHAR(64),
     updated_at                TIMESTAMP
 );
+
+-- ==================== 3D 检入：迭代对应的 STEP 交换文件 ====================
+-- CAD 源文件（prt/asm）是迭代主文件 ckfile_oid；同源导出的 STEP 单独记录，
+-- 轻量化实际读取的正是这份 STEP。旧库重跑本脚本即可补齐列。
+ALTER TABLE ck_eng_document_iteration ADD COLUMN IF NOT EXISTS step_ckfile_oid CHAR(36);
+
+-- ==================== 工程数据检出时间 ====================
+-- 数模列表要在锁图标上展示「谁 / 何时检出」；旧库重跑本脚本即可补齐列。
+ALTER TABLE ck_eng_document_iteration ADD COLUMN IF NOT EXISTS checked_out_at TIMESTAMP;
+
+-- ==================== 检入/全局反查性能优化索引 ====================
+-- 全局按文件名反查（find-container）与容器数模列表过滤：此前无索引导致大表全扫
+CREATE INDEX IF NOT EXISTS idx_engd_iter_cad_name   ON ck_eng_document_iteration(cad_name);
+CREATE INDEX IF NOT EXISTS idx_file_file_name       ON ck_file(file_name);
+CREATE INDEX IF NOT EXISTS idx_eng_document_container ON ck_eng_document(container_oid, container_type);
+-- 派生链回查（检出后复用缩略图/转换状态）
+CREATE INDEX IF NOT EXISTS idx_engd_iter_derived    ON ck_eng_document_iteration(derived_from_oid);
+
+-- ==================== 网络 License：后端认证与并发会话 ====================
+-- 授权 Key 由社区本地 C++ 签发器用私钥签名；平台只保存验签后的授权记录。
+CREATE TABLE IF NOT EXISTS ck_license_entitlement (
+    oid               CHAR(36) PRIMARY KEY,
+    tenant_oid        CHAR(36) NOT NULL,
+    product_code      VARCHAR(64) NOT NULL,
+    license_key       TEXT NOT NULL,
+    license_id        VARCHAR(128),
+    seat_count        INTEGER NOT NULL,
+    valid_from        TIMESTAMP,
+    valid_until       TIMESTAMP,
+    status            VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    note              TEXT,
+    creator           VARCHAR(64),
+    created_at        TIMESTAMP,
+    updater           VARCHAR(64),
+    updated_at        TIMESTAMP,
+    CONSTRAINT uk_license_entitlement UNIQUE (tenant_oid, product_code)
+);
+-- 老库兼容：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列
+ALTER TABLE ck_license_entitlement ADD COLUMN IF NOT EXISTS license_id VARCHAR(128);
+CREATE INDEX IF NOT EXISTS idx_license_entitlement_status
+    ON ck_license_entitlement(tenant_oid, status);
+
+-- 插件向后端申请会话；renew 续期，release 释放；过期会话由后端自动清理。
+CREATE TABLE IF NOT EXISTS ck_license_session (
+    oid               CHAR(36) PRIMARY KEY,
+    tenant_oid        CHAR(36) NOT NULL,
+    session_token     VARCHAR(64) NOT NULL,
+    product_code      VARCHAR(64) NOT NULL,
+    user_oid          CHAR(36),
+    username          VARCHAR(128),
+    client_id         VARCHAR(256),
+    status            VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    acquired_at       TIMESTAMP NOT NULL,
+    last_heartbeat_at TIMESTAMP NOT NULL,
+    expires_at        TIMESTAMP NOT NULL,
+    creator           VARCHAR(64),
+    created_at        TIMESTAMP,
+    updater           VARCHAR(64),
+    updated_at        TIMESTAMP,
+    CONSTRAINT uk_license_session_token UNIQUE (session_token)
+);
+CREATE INDEX IF NOT EXISTS idx_license_session_active
+    ON ck_license_session(tenant_oid, product_code, status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_license_session_user
+    ON ck_license_session(tenant_oid, product_code, username);

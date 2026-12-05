@@ -229,6 +229,14 @@
                   "children": [
                     {
                       "id": "fld-owner",
+                      "label": "所属产品",
+                      "required": true,
+                      "fieldName": "ownerOid",
+                      "placeholder": "选择所属产品",
+                      "uiComponent": "product-select"
+                    },
+                    {
+                      "id": "fld-owner",
                       "label": "资源库",
                       "required": true,
                       "fieldName": "containerOid",
@@ -478,14 +486,6 @@
                   "children": [
                     {
                       "id": "fld-owner",
-                      "label": "所属产品",
-                      "required": true,
-                      "fieldName": "ownerOid",
-                      "placeholder": "选择所属产品",
-                      "uiComponent": "product-select"
-                    },
-                    {
-                      "id": "fld-owner",
                       "label": "资源库",
                       "required": true,
                       "fieldName": "containerOid",
@@ -565,14 +565,6 @@
                   "label": "布局行",
                   "columns": 1,
                   "children": [
-                    {
-                      "id": "fld-owner",
-                      "label": "所属产品",
-                      "required": true,
-                      "fieldName": "ownerOid",
-                      "placeholder": "选择所属产品",
-                      "uiComponent": "product-select"
-                    },
                     {
                       "id": "fld-owner",
                       "label": "资源库",

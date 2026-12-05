@@ -45,4 +45,19 @@ public interface EngineeringDocumentMapper {
 
     /** 统计引用指定分类的主对象数量（分类删除前校验用） */
     int countByClassificationOid(String classificationOid);
+
+    /**
+     * 按数模文件名或工程数据 name 反查归属容器（用于 CAD 检入自动识别归属系列/型号）。
+     * 匹配范围限定在同一租户内、不限制容器：工程数据没有租户内 name 唯一索引，
+     * 已存在于其它系列/型号的数模必须能被识别为「引用」，不能因为当前选了别的系列就判成新增。
+     * tenantOid 必须显式传入：SQL 里的 OR 分支不能被通用的租户拦截器追加到末尾后漏过滤。
+     */
+    java.util.List<java.util.Map<String, Object>> selectContainerByFileName(
+            @org.apache.ibatis.annotations.Param("fileName") String fileName,
+            @org.apache.ibatis.annotations.Param("tenantOid") String tenantOid);
+
+    /** 批量按数模文件名反查（检入时一次查询所有未命中模型，消除 N+1） */
+    java.util.List<java.util.Map<String, Object>> selectContainersByFileNames(
+            @org.apache.ibatis.annotations.Param("fileNames") java.util.List<String> fileNames,
+            @org.apache.ibatis.annotations.Param("tenantOid") String tenantOid);
 }

@@ -8,9 +8,17 @@ import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.checkout.dto.CheckoutVO;
 import cn.ck.plm.checkout.service.api.CheckoutService;
 import cn.ck.plm.checkout.service.impl.CheckoutOperationServiceImpl;
+import cn.ck.plm.checkout.service.impl.CheckoutPackageServiceImpl;
 import cn.ck.plm.iam.dto.ApiResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -21,13 +29,18 @@ import java.util.Map;
 @RequestMapping("/api/checkout")
 public class CheckoutController {
 
+    private static final Logger log = LoggerFactory.getLogger(CheckoutController.class);
+
     private final CheckoutService checkoutService;
     private final CheckoutOperationServiceImpl operationService;
+    private final CheckoutPackageServiceImpl packageService;
 
     public CheckoutController(CheckoutService checkoutService,
-                              CheckoutOperationServiceImpl operationService) {
+                              CheckoutOperationServiceImpl operationService,
+                              CheckoutPackageServiceImpl packageService) {
         this.checkoutService = checkoutService;
         this.operationService = operationService;
+        this.packageService = packageService;
     }
 
     /** 我的检出列表 */
@@ -63,6 +76,7 @@ public class CheckoutController {
         } catch (IllegalStateException e) {
             return ApiResponse.fail(409, e.getMessage());
         } catch (Exception e) {
+            log.error("检出失败: body={}", body, e);
             return ApiResponse.fail(500, "检出失败: " + e.getMessage());
         }
     }
@@ -92,6 +106,7 @@ public class CheckoutController {
         } catch (IllegalStateException e) {
             return ApiResponse.fail(409, e.getMessage());
         } catch (Exception e) {
+            log.error("检入失败: body={}", body, e);
             return ApiResponse.fail(500, "检入失败: " + e.getMessage());
         }
     }
@@ -121,7 +136,47 @@ public class CheckoutController {
         } catch (IllegalStateException e) {
             return ApiResponse.fail(409, e.getMessage());
         } catch (Exception e) {
+            log.error("取消检出失败: body={}", body, e);
             return ApiResponse.fail(500, "取消检出失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 按插件传来的 ckfile oid 清单打包数模源文件（STORE zip + manifest.json）。
+     *
+     * <pre>
+     * POST /api/checkout/package-by-oids
+     * { "oids": ["ckfileOid1", "ckfileOid2"] }
+     * </pre>
+     */
+    @PostMapping("/package-by-oids")
+    public ResponseEntity<StreamingResponseBody> packageByOids(@RequestBody Map<String, Object> body) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<String> oids = (List<String>) body.get("oids");
+            CheckoutPackageServiceImpl.PackagePlan plan = packageService.preparePackage(oids);
+            if (plan == null) {
+                return ResponseEntity.notFound().build();
+            }
+            StreamingResponseBody stream = out -> {
+                try {
+                    packageService.writePackage(plan, out);
+                } catch (IOException e) {
+                    log.error("流式打包更新清单失败: oids={}", oids, e);
+                    throw e;
+                }
+            };
+            ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"cad-update.zip\"");
+            if (plan.getTotalSize() > 0) {
+                builder.contentLength(plan.getTotalSize());
+            }
+            return builder.body(stream);
+        } catch (Exception e) {
+            log.error("打包更新清单失败: body={}", body, e);
+            return ResponseEntity.internalServerError().build();
         }
     }
 }

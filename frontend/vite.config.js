@@ -2,7 +2,6 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, copyFileSync } from 'fs'
-import { execSync } from 'node:child_process'
 
 const pkg = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
 
@@ -59,21 +58,14 @@ function docsPlugin() {
 }
 
 /**
- * 版本号以 git tag 为准（本地 tag 与 GitHub 上的 tag 同源），界面（登录页 / 关于）用 __APP_VERSION__ 引用。
+ * 版本号以 package.json 为准，界面（登录页 / 关于）用 __APP_VERSION__ 引用。
  *
- * <p>以前只认 package.json 的 version，于是出现了"关于"里 v0.2.1、GitHub 最新 tag 已是 v0.3.1 的漂移。
- * 现在发版打 tag 即完成对齐，无需再手改 package.json；构建环境没有 .git / 没有 tag 时才退回 package.json。
+ * <p>发版流程：先改 package.json + CHANGELOG，确认无误后再打同版本 git tag。
+ * 旧逻辑反过来以 git tag 为准，导致本地已经把 package.json 提到 0.4.0、
+ * 但 tag 还是 v0.3.6 时，界面仍显示旧版本；现在 package.json 是唯一版本源。
  */
 function resolveAppVersion() {
-  try {
-    const tag = execSync('git describe --tags --abbrev=0', {
-      cwd: path.resolve(__dirname, '..'),
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).toString().trim()
-    return tag.replace(/^v/, '') || pkg.version
-  } catch {
-    return pkg.version
-  }
+  return pkg.version
 }
 
 const appVersion = resolveAppVersion()

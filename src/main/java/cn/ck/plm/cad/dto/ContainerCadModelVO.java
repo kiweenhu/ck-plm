@@ -60,6 +60,9 @@ public class ContainerCadModelVO {
     /** 检出人（账号） */
     private String checkedOutBy;
 
+    /** 检出时间 */
+    private String checkedOutAt;
+
     /** 检出时填的备注 */
     private String checkedOutComment;
 
@@ -84,6 +87,12 @@ public class ContainerCadModelVO {
 
     /** 源文件字节数 */
     private Long fileSize;
+
+    /** 3D 检入时由 CAD 源文件导出的 STEP oid（轻量化的实际源） */
+    private String stepCkfileOid;
+
+    /** STEP 文件名；前端据此判断是否可生成轻量化预览 */
+    private String stepFileName;
 
     // ---- 转换记录（最近一次）----
 
@@ -159,6 +168,9 @@ public class ContainerCadModelVO {
     public String getCheckedOutBy() { return checkedOutBy; }
     public void setCheckedOutBy(String checkedOutBy) { this.checkedOutBy = checkedOutBy; }
 
+    public String getCheckedOutAt() { return checkedOutAt; }
+    public void setCheckedOutAt(String checkedOutAt) { this.checkedOutAt = checkedOutAt; }
+
     public String getCheckedOutComment() { return checkedOutComment; }
     public void setCheckedOutComment(String checkedOutComment) { this.checkedOutComment = checkedOutComment; }
 
@@ -179,6 +191,12 @@ public class ContainerCadModelVO {
 
     public Long getFileSize() { return fileSize; }
     public void setFileSize(Long fileSize) { this.fileSize = fileSize; }
+
+    public String getStepCkfileOid() { return stepCkfileOid; }
+    public void setStepCkfileOid(String stepCkfileOid) { this.stepCkfileOid = stepCkfileOid; }
+
+    public String getStepFileName() { return stepFileName; }
+    public void setStepFileName(String stepFileName) { this.stepFileName = stepFileName; }
 
     public String getCadVisOid() { return cadVisOid; }
     public void setCadVisOid(String cadVisOid) { this.cadVisOid = cadVisOid; }

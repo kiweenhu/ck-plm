@@ -350,7 +350,7 @@ public class CadConvertServiceImpl implements CadConvertService {
         if (containerOid == null || containerOid.isBlank()) {
             return List.of();
         }
-        return visMapper.selectModelsByContainer(containerOid);
+        return visMapper.selectModelsByContainer(containerOid, TenantContext.get());
     }
 
     @Override
@@ -375,7 +375,7 @@ public class CadConvertServiceImpl implements CadConvertService {
         if (containerOid == null || containerOid.isBlank()) {
             return null;
         }
-        List<ContainerCadModelVO> models = visMapper.selectModelsByContainer(containerOid);
+        List<ContainerCadModelVO> models = visMapper.selectModelsByContainer(containerOid, TenantContext.get());
         if (models == null || models.isEmpty()) {
             return null;
         }
@@ -384,8 +384,11 @@ public class CadConvertServiceImpl implements CadConvertService {
         int added = 0;
         try (ZipOutputStream zip = new ZipOutputStream(buffer, StandardCharsets.UTF_8)) {
             for (ContainerCadModelVO model : models) {
-                if (model.getSourceCkfileOid() == null) continue;
-                CKFile file = ckFileMapper.selectByOid(model.getSourceCkfileOid());
+                // 源件可为空（插件只传 STEP 时）：用 STEP 兜底，否则用户能在线看到却打包不到
+                String downloadOid = model.getSourceCkfileOid() != null
+                        ? model.getSourceCkfileOid() : model.getStepCkfileOid();
+                if (downloadOid == null) continue;
+                CKFile file = ckFileMapper.selectByOid(downloadOid);
                 if (file == null) continue;
                 Path path = fileStorage.resolvePath(file.getStoragePath(), file.getTenantOid());
                 if (path == null || !Files.isRegularFile(path)) continue;

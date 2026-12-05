@@ -97,4 +97,57 @@ public interface PostgreSqlEngineeringDocumentMapper extends EngineeringDocument
     @Override
     @Select("SELECT COUNT(*) FROM ck_eng_document WHERE cls_oid = #{classificationOid}")
     int countByClassificationOid(@Param("classificationOid") String classificationOid);
+
+    @Override
+    @Select("SELECT ed.oid AS \"engDocOid\", ed.number AS \"engDocNumber\", ed.name AS \"engDocName\", "
+            + "ed.container_oid AS \"containerOid\", ed.container_type AS \"containerType\", "
+            + "COALESCE(pl.name, pm.name, rc.name) AS \"containerName\", "
+            + "rc.code AS \"resourceCode\", "
+            + "ei.oid AS \"iterationOid\", ei.display_version AS \"displayVersion\", "
+            + "ei.cad_name AS \"cadName\", f.file_name AS \"fileName\" "
+            + "FROM ck_eng_document ed "
+            + "JOIN ck_eng_document_iteration ei "
+            + "  ON ei.master_oid = ed.oid AND ei.latest = TRUE AND ei.delete_mark = FALSE "
+            + "LEFT JOIN ck_file f ON f.oid = ei.ckfile_oid "
+            + "LEFT JOIN ck_product_line pl ON ed.container_type = 'PRODUCT_LINE' AND pl.oid = ed.container_oid "
+            + "LEFT JOIN ck_product_model pm ON ed.container_type = 'PRODUCT_MODEL' AND pm.oid = ed.container_oid "
+            + "LEFT JOIN ck_resource_container rc "
+            + "  ON ed.container_type = 'CORP_RESOURCE' AND rc.oid = ed.container_oid "
+            + "WHERE ed.tenant_oid = #{tenantOid} "
+            + "AND (ei.cad_name = #{fileName} OR f.file_name = #{fileName} OR ed.name = #{fileName}) "
+            + "ORDER BY CASE "
+            + "WHEN ei.cad_name = #{fileName} THEN 0 "
+            + "WHEN f.file_name = #{fileName} THEN 1 "
+            + "WHEN ed.name = #{fileName} THEN 2 ELSE 3 END LIMIT 20")
+    java.util.List<java.util.Map<String, Object>> selectContainerByFileName(
+            @Param("fileName") String fileName, @Param("tenantOid") String tenantOid);
+
+    // 批量版本：按文件名 IN 查询。去重与优先级在 Java 层处理，SQL 保持与单行版一致。
+    @Override
+    @Select({"<script>",
+            "SELECT ed.oid AS \"engDocOid\", ed.number AS \"engDocNumber\", ed.name AS \"engDocName\",",
+            "  ed.container_oid AS \"containerOid\", ed.container_type AS \"containerType\",",
+            "  COALESCE(pl.name, pm.name, rc.name) AS \"containerName\", rc.code AS \"resourceCode\",",
+            "  ei.oid AS \"iterationOid\", ei.display_version AS \"displayVersion\",",
+            "  ei.cad_name AS \"cadName\", f.file_name AS \"fileName\"",
+            " FROM ck_eng_document ed",
+            " JOIN ck_eng_document_iteration ei",
+            "  ON ei.master_oid = ed.oid AND ei.latest = TRUE AND ei.delete_mark = FALSE",
+            " LEFT JOIN ck_file f ON f.oid = ei.ckfile_oid",
+            " LEFT JOIN ck_product_line pl ON ed.container_type = 'PRODUCT_LINE' AND pl.oid = ed.container_oid",
+            " LEFT JOIN ck_product_model pm ON ed.container_type = 'PRODUCT_MODEL' AND pm.oid = ed.container_oid",
+            " LEFT JOIN ck_resource_container rc",
+            "  ON ed.container_type = 'CORP_RESOURCE' AND rc.oid = ed.container_oid",
+            " WHERE ed.tenant_oid = #{tenantOid} AND (",
+            "   ei.cad_name IN ",
+            "   <foreach collection='fileNames' item='fn' open='(' separator=',' close=')'>#{fn}</foreach>",
+            "   OR f.file_name IN ",
+            "   <foreach collection='fileNames' item='fn' open='(' separator=',' close=')'>#{fn}</foreach>",
+            "   OR ed.name IN ",
+            "   <foreach collection='fileNames' item='fn' open='(' separator=',' close=')'>#{fn}</foreach>",
+            " )",
+            "</script>"})
+    java.util.List<java.util.Map<String, Object>> selectContainersByFileNames(
+            @Param("fileNames") java.util.List<String> fileNames,
+            @Param("tenantOid") String tenantOid);
 }

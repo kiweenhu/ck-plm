@@ -52,6 +52,8 @@ public class AuthConfig implements WebMvcConfigurer {
                         "/api/auth/login",
                         "/api/auth/logout",
                         "/api/auth/verify",
+                        // Creo 插件 token 校验：控制器内自行解析 Bearer token 并返回统一响应体
+                        "/api/auth/validate",
                         "/api/tenants/register",
                         "/api/notifications/**",
                         // ckfiles / attachments 不再整段放行：只有 GET/HEAD（预览、下载、GLB 流）匿名可读，

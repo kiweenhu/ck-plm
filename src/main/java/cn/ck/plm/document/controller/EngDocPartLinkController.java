@@ -7,6 +7,7 @@
 
 package cn.ck.plm.document.controller;
 
+import cn.ck.plm.cad.mapper.CadVisualizationMapper;
 import cn.ck.plm.document.dto.EngDocPartLinkVO;
 import cn.ck.plm.document.entity.EngDocPartLink;
 import cn.ck.plm.document.entity.EngineeringDocument;
@@ -65,17 +66,20 @@ public class EngDocPartLinkController {
     private final PartMapper partMapper;
     private final EngineeringDocumentMapper engDocumentMapper;
     private final EngineeringDocumentIterationMapper engIterationMapper;
+    private final CadVisualizationMapper cadVisualizationMapper;
 
     public EngDocPartLinkController(EngDocPartLinkService linkService,
                                     PartIterationMapper partIterationMapper,
                                     PartMapper partMapper,
                                     EngineeringDocumentMapper engDocumentMapper,
-                                    EngineeringDocumentIterationMapper engIterationMapper) {
+                                    EngineeringDocumentIterationMapper engIterationMapper,
+                                    CadVisualizationMapper cadVisualizationMapper) {
         this.linkService = linkService;
         this.partIterationMapper = partIterationMapper;
         this.partMapper = partMapper;
         this.engDocumentMapper = engDocumentMapper;
         this.engIterationMapper = engIterationMapper;
+        this.cadVisualizationMapper = cadVisualizationMapper;
     }
 
     // ==================== 查询 ====================
@@ -84,7 +88,9 @@ public class EngDocPartLinkController {
     public ApiResponse<List<EngDocPartLinkVO>> list(@RequestParam(required = false) String partIterationOid,
                                                     @RequestParam(required = false) String partOid,
                                                     @RequestParam(required = false) String engDocumentOid,
-                                                    @RequestParam(required = false) String engDocIterationOid) {
+                                                    @RequestParam(required = false) String engDocIterationOid,
+                                                    @RequestParam(required = false, defaultValue = "false")
+                                                    boolean includeOtherIterations) {
         try {
             List<EngDocPartLink> links;
             if (engDocumentOid != null && !engDocumentOid.trim().isEmpty()) {
@@ -94,7 +100,11 @@ public class EngDocPartLinkController {
             } else {
                 String iterOid = resolvePartIterationOid(partIterationOid, partOid);
                 if (iterOid == null) return ApiResponse.ok(new ArrayList<>());
-                links = linkService.findByPartIteration(iterOid);
+                // includeOtherIterations：连同一零件其它迭代的关联一起返回（当前迭代排最前）。
+                // CAD 描述页签用它兜底 —— 检出新建迭代时不复制关联，只查当前迭代会显示"暂无三维模型"。
+                links = includeOtherIterations
+                        ? linkService.findByPartIterationWithSiblings(iterOid)
+                        : linkService.findByPartIteration(iterOid);
             }
             List<EngDocPartLinkVO> result = new ArrayList<>(links.size());
             for (EngDocPartLink link : links) {
@@ -238,6 +248,12 @@ public class EngDocPartLinkController {
         if (engIteration != null) {
             vo.setEngDocIterationOid(engIteration.getOid());
             vo.setEngDocVersion(engIteration.getDisplayVersion());
+            if (engIteration.getOid() != null) {
+                var vis = cadVisualizationMapper.selectLatestByIteration(engIteration.getOid());
+                if (vis != null && "SUCCESS".equals(vis.getStatus())) {
+                    vo.setThumbnailCkfileOid(vis.getThumbnailCkfileOid());
+                }
+            }
         }
         return vo;
     }

@@ -27,6 +27,9 @@ public interface TenantService {
     /** 待审核数量 */
     int countPending();
 
+    /** 已处理租户（审核台账：通过 / 驳回 / 停用 / 禁用），排除平台与默认租户 */
+    List<Tenant> listReviewed();
+
     /**
      * 审核通过 —— 激活租户，创建管理员账号并分配 ADMIN 角色。
      *

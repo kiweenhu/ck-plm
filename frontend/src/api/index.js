@@ -3388,6 +3388,11 @@ export function getLatestCadVisualization(engDocIterationOid) {
   return request.get('/cad-visualizations/latest', { params: { engDocIterationOid } })
 }
 
+/** 从 member_link 构建装配结构树（含编码 / CAD 名称 / 版本 / 缩略图） */
+export function getEngDocMemberTree(assemblyIterationOid, depth = 10) {
+  return request.get('/eng-doc-structure/tree', { params: { assemblyIterationOid, depth } })
+}
+
 // ==================== 二维图纸轻量化（CK-DrawingForge） ====================
 
 /** 二维图纸转换器是否可用（未部署时前端隐藏 2D 预览入口） */
@@ -3487,6 +3492,37 @@ export function testCadForgeConnection() {
   return request.post('/cad-forge/config/test')
 }
 
+/** CAD 集成配置（一租户一行）——「业务配置 → CAD 集成」 */
+export function getCadIntegrationConfig() {
+  return request.get('/cad-integration-config')
+}
+
+export function updateCadIntegrationConfig(config) {
+  return request.put('/cad-integration-config', config)
+}
+
+/** 网络 License —— 「企业组织 → 授权信息」 */
+export function getLicenseStatus(productCode) {
+  return request.get('/license/status', { params: productCode ? { productCode } : {} })
+}
+
+export function parseLicenseKey(licenseKey) {
+  return request.post('/license/parse', { licenseKey })
+}
+
+export function getLicenseEntitlements() {
+  return request.get('/license/entitlement')
+}
+
+export function saveLicenseEntitlement(entitlement) {
+  return request.put('/license/entitlement', entitlement)
+}
+
+export function getLicenseSessions(productCode) {
+  return request.get('/license/sessions', { params: productCode ? { productCode } : {} })
+}
+
+
 /**
  * 「数模转换中心」：跨容器、跨人的全局转换队列。
  *
@@ -3529,6 +3565,26 @@ export function retryCadVisualization(oid) {
 /** 文件流地址（GLB / 结构树 JSON / 缩略图都走既有 ckfiles 通道） */
 export function ckFileStreamUrl(oid) {
   return `/api/ckfiles/${oid}/stream`
+}
+
+/** 下载标准件 / 通用件导入 Excel 模板（blob，接口带鉴权） */
+export function downloadComponentImportTemplate(libCode) {
+  return request.get('/component-import/template', {
+    params: { libCode },
+    responseType: 'blob',
+    timeout: 60000,
+  })
+}
+
+/** 标准件 / 通用件批量导入：Excel + CAD zip */
+export function importComponents(formData) {
+  return request.post('/component-import', formData, {
+    timeout: 300000,
+    transformRequest: [(data, headers) => {
+      delete headers['Content-Type']
+      return data
+    }],
+  })
 }
 
 export default request

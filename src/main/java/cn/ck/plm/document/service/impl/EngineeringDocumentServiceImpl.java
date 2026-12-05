@@ -138,10 +138,17 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         String cadName = ibaDataSupport.getString(payload, "cadName");
         String cadType = ibaDataSupport.getString(payload, "cadType");
         String cadTool = ibaDataSupport.getString(payload, "cadTool");
+        String stepCkfileOid = ibaDataSupport.getString(payload, "stepCkfileOid");
 
         EngineeringDocument created = create(document, ckfileOid, attachmentOid, cadName, cadType, cadTool);
 
         EngineeringDocumentIteration latest = findLatestIteration(created.getOid());
+        // 3D 检入时把同源 STEP 记录到迭代（轻量化实际读取它）
+        if (latest != null && stepCkfileOid != null && !stepCkfileOid.isEmpty()) {
+            latest.setStepCkfileOid(stepCkfileOid);
+            latest.setUpdatedAt(java.time.LocalDateTime.now());
+            iterationMapper.update(latest);
+        }
         String iterationOid = latest != null ? latest.getOid() : created.getOid();
         clsIbaDataSupport.saveClsIbaValues(iterationOid, created.getClsOid(), payload);
         ibaDataSupport.saveIbaValues(IBA_ENTITY_TYPE, created.getOid(), payload);
@@ -211,6 +218,22 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
     public Object updateInstance(String oid, Map<String, Object> body) {
         EngineeringDocument doc = objectMapper.convertValue(body, EngineeringDocument.class);
         doc.setOid(oid);
+        // PATCH 语义：body 里未提供的主数据身份字段必须从 existing 回填，
+        // 否则 update() 的全字段覆盖会把 name/type_definition_code/container_oid
+        // 等写成 NULL，导致文档从产品数模列表（按 container_oid 过滤）消失。
+        EngineeringDocument existing = engDocumentMapper.selectByOid(oid);
+        if (existing != null) {
+            if (doc.getName() == null) doc.setName(existing.getName());
+            if (doc.getDescription() == null) doc.setDescription(existing.getDescription());
+            if (doc.getTypeDefinitionCode() == null) doc.setTypeDefinitionCode(existing.getTypeDefinitionCode());
+            if (doc.getContainerOid() == null) doc.setContainerOid(existing.getContainerOid());
+            if (doc.getContainerType() == null) doc.setContainerType(existing.getContainerType());
+            if (doc.getFolderOid() == null) doc.setFolderOid(existing.getFolderOid());
+            if (doc.getStageOid() == null) doc.setStageOid(existing.getStageOid());
+            if (doc.getClsOid() == null) doc.setClsOid(existing.getClsOid());
+            if (doc.getNumber() == null) doc.setNumber(existing.getNumber());
+            if (doc.getTenantOid() == null) doc.setTenantOid(existing.getTenantOid());
+        }
         EngineeringDocument updated = update(doc);
         // 迭代级 CAD 专有 / 2D 制图属性（真实列，不属于 IBA，必须显式落库）
         EngineeringDocumentIteration attrs =
@@ -322,6 +345,7 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         derived.setUpdatedAt(LocalDateTime.now());
         // 继承 CAD 专有属性
         derived.setCkfileOid(src.getCkfileOid());
+        derived.setStepCkfileOid(src.getStepCkfileOid());
         derived.setCadName(src.getCadName());
         derived.setCadType(src.getCadType());
         derived.setCadTool(src.getCadTool());
@@ -353,14 +377,17 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         if (existing == null) {
             throw new IllegalArgumentException("工程数据不存在: " + engDocument.getOid());
         }
-        existing.setName(engDocument.getName());
-        existing.setDescription(engDocument.getDescription());
-        existing.setTypeDefinitionCode(engDocument.getTypeDefinitionCode());
-        existing.setContainerOid(normalizeOid(engDocument.getContainerOid()));
-        existing.setContainerType(engDocument.getContainerType());
-        existing.setFolderOid(normalizeOid(engDocument.getFolderOid()));
-        existing.setStageOid(normalizeOid(engDocument.getStageOid()));
-        existing.setClsOid(normalizeOid(engDocument.getClsOid()));
+        // PATCH 语义：调用方（尤其检入流程）常只传 CAD 属性，未提供的主数据字段
+        // 必须保留 existing 值，否则会把 container_oid/name/type_definition_code 写 NULL，
+        // 导致文档从产品数模列表（按 container 过滤）消失。
+        if (engDocument.getName() != null) existing.setName(engDocument.getName());
+        if (engDocument.getDescription() != null) existing.setDescription(engDocument.getDescription());
+        if (engDocument.getTypeDefinitionCode() != null) existing.setTypeDefinitionCode(engDocument.getTypeDefinitionCode());
+        if (engDocument.getContainerOid() != null) existing.setContainerOid(normalizeOid(engDocument.getContainerOid()));
+        if (engDocument.getContainerType() != null) existing.setContainerType(engDocument.getContainerType());
+        if (engDocument.getFolderOid() != null) existing.setFolderOid(normalizeOid(engDocument.getFolderOid()));
+        if (engDocument.getStageOid() != null) existing.setStageOid(normalizeOid(engDocument.getStageOid()));
+        if (engDocument.getClsOid() != null) existing.setClsOid(normalizeOid(engDocument.getClsOid()));
         existing.setUpdater(engDocument.getUpdater());
         existing.setUpdatedAt(LocalDateTime.now());
         engDocumentMapper.update(existing);
@@ -595,6 +622,7 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         }
         // 继承 CAD 专有属性
         copy.setCkfileOid(currentIter.getCkfileOid());
+        copy.setStepCkfileOid(currentIter.getStepCkfileOid());
         copy.setCadName(currentIter.getCadName());
         copy.setCadType(currentIter.getCadType());
         copy.setCadTool(currentIter.getCadTool());
@@ -738,6 +766,7 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         if (attributes.getMaterial() != null) latest.setMaterial(attributes.getMaterial());
         if (attributes.getWeight() != null) latest.setWeight(attributes.getWeight());
         if (attributes.getCkfileOid() != null) latest.setCkfileOid(attributes.getCkfileOid());
+        if (attributes.getStepCkfileOid() != null) latest.setStepCkfileOid(attributes.getStepCkfileOid());
 
         latest.setUpdatedAt(LocalDateTime.now());
         iterationMapper.update(latest);

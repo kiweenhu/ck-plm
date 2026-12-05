@@ -65,6 +65,10 @@ mybatis:
 plm:
   database:
     type: postgresql
+  # 网络 License Key 验签公钥。私钥只在社区独立签发器本地，平台永不持有、无法自行签发。
+  # 公钥可随私有化部署交付给客户；环境变量 PLM_LICENSE_PUBLIC_KEY 优先。
+  license:
+    public-key: ${PLM_LICENSE_PUBLIC_KEY:MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPUo2P7MrPF03AbRsOzXHpoEdJMPbwd/yGSoUUYwF5q8FaR663lqkR/+Aw/9lbOr4Iy5b08TH2ZFQd8HcmmFn0A==}
   # CK-PLM 助手 —— 顶栏聊天入口，对接 OpenAI 兼容的模型服务
   # 可配多个模型：models 里每一项自带网关与凭据（同一网关的不同模型 / 不同厂商 / 本地模型都行），
   # 界面上直接切换；完整样例（账号密码、api-key、本地模型）见 application-template.yml。

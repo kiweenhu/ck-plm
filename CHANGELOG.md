@@ -1,5 +1,44 @@
 # 更新日志
 
+## [v0.4.0] - 2026-12-01
+
+**工具集成与产品数模体验完善** —— 新增工具集成配置页，CAD 数模统一详情入口与结构评审联动，列表/页头口径全面对齐。
+
+### 工具集成（新增模块）
+
+- **业务配置 → 工具集成**：三页签页面
+  - `工具集成`：按机械设计（三维+二维）、硬件设计（原理图+PCBA）、半导体分组展示工具集
+  - `机械设计集成配置`：自动构建 BOM 开关 + CAD 属性 → Part 对象属性映射（可新增/删除/启停）
+  - `硬件设计集成配置`：原理图 / PCBA / 半导体 EDA 集成路线图占位
+- **当期支持范围**：`CREO`（Creo Parametric 5.0）、`OrCAD`（Capture 17.x）；其余工具标注“规划中”
+- 新增库表 `ck_cad_integration_config`（一租户一行，`attribute_mappings` 以 JSON 文本存映射）与 `GET/PUT /api/cad-integration-config`
+
+### 产品数模与 CAD 详情
+
+- CAD 文件名（装配体 + 零件）统一改为超链接，打开三页签详情弹窗：`装配树 / 详情 / 修改历史`
+- 装配结构树节点字段回退修复，历史版本弹窗支持工程数据迭代
+- 列表口径调整：数模列表“检出”列改为“生命周期状态”；物料清单、研发资料、标准件/通用件库移除“检出”列
+- 整机视图页头与阶段详情页对齐：补回目标成本 / 上市时间，统计项改为子系列 / 型号 / 阶段，去掉描述与创建时间行，pill 样式收紧
+
+### 流程与评审
+
+- 产品数模行菜单改为 `启动结构评审`：不再固定走技术评审，按「类型 + 状态」解析流程
+- 若选中的是装配体，自动把 `member_link` 下的子孙零件与子装配一起加入评审对象批次
+- 共享发起流程弹框新增 `initialEntities`，支持调用方预置一批业务对象
+
+### CAD 导入与轻量化
+
+- 标准件/通用件导入模板新增 `STEP文件名`：ZIP 命中 STEP 时创建三维工程数据并提交 CADForge 轻量化，生成 GLB 与缩略图
+- 资源库列表展示关联工程数据与缩略图，缩略图可点击进入三维浏览
+- 更新本地 CADForge 启动说明：必须用 pythonocc 环境并设置 `CADFORGE_OUTPUT_DIR` / `CADFORGE_CALLBACK_TOKEN`，否则任务会永久排队
+
+### 修复
+
+- 能力账本加载失败或返回空数组时按 2/4/8/16 秒退避重试，避免后端重启窗口导致 `交付件 / 阶段门 / 整机视图` 入口整批消失、必须 F5
+- 版本号改为以 `package.json` 为唯一来源，避免 git tag 滞后导致界面仍显示旧版本
+
+---
+
 ## [v0.3.6] - 2026-11-21
 
 **ECAD 电子设计接入** —— Cadence OrCAD 原理图纳入 PLM 版本体系，电子与结构设计在同一平台管理。
@@ -28,6 +67,48 @@
 - 前端：`GenPartUpgradeApprovalForm` / `GenPartUpgradeCountersignForm`（升版审批与会签）、`PartUsedByPanel`（部件被引用面板）
 - `GenPartThresholdConfig` 阈值配置完善
 
+### 修复
+
+- **检出没有把「部件 ↔ 资料」的关系复制到新版本**：`ck_eng_doc_part_link`（CAD 描述：三维 / 二维 / 工程图 / 图符 / 封装 / Datasheet）与 `ck_doc_part_link`（说明 / 参考文档）都挂在**零件迭代**上，而 `PartCheckoutProvider` 检出时只复制了分类 IBA、BOM 行和替代——关系一条没带过去，于是新版本上来这些页签全是空。修法：检出创建新迭代后统一调 `copyLinkRelations`，把三类关系逐行复制（新 oid + 指向新迭代，被关联对象与其版本号原样保留，锁定版本不擅自改成"跟随最新"）。**双向替代**（`ck_part_alternate_link`）挂在零件主对象上、天生跨版本，不需要复制。存量受影响迭代可用 `derived_from_oid` 回填（仅当目标迭代该表为空时）
+- **CAD 描述页签在部件升版后显示"暂无三维模型"**：工程数据关联记在**零件迭代**上，而检出会新建迭代、不复制关联——于是关联在 A.1 做的，检出到 A.2 后页签只剩空卡片，"我刚关联的模型呢？"。CAD 轻量化查询早按"同主对象 + 精确命中优先"放宽（见 `PostgreSqlCadVisualizationMapper`），描述页签却没有，两处口径不一致。修法：`GET /api/eng-doc-part-links` 新增 `includeOtherIterations=true`，按零件主对象返回全部迭代的关联（当前迭代排最前），CAD 页签单独走这条路；沿用自其它版本的卡片标「沿用 A.1」，一眼能看出该不该在当前版本重新关联。`关联文档`页签仍按当前迭代精确查，不受影响
+- **`ck_view` 唯一键与租户隔离自相矛盾**：视图自 2026-10-11 起按租户各存一份，但表上仍是 `code` **全局唯一**，第二个租户插 `Design` 必然撞 `ck_view_code_key`。表现是行业包重装时报 `VIEW ... duplicate key`，实际后果更严重——**除平台租户外，其余租户根本没有视图行**（读侧按租户过滤，`PartServiceImpl.defaultView` 取不到，部件视图字段为空）。改为 `UNIQUE (code, tenant_oid)`；`ck_view_transition` 的两个单列外键同步换成 `(from_view_code, tenant_oid)` / `(to_view_code, tenant_oid)` 复合外键。存量库由 `schema.sql` 的 drop-if-exists + create-if-not-exists 幂等迁移自动完成（**注意顺序：必须先解外键，才能删唯一约束**）
+
+### 升级已装租户（增量 SQL）
+
+行业包对**已存在**的模板一律 SKIP，所以下面这些定义变更不会自动落进老租户：
+
+- **`DLV-STRUCT-DRAWING`（结构件图纸）的产出物类型**：`STRUCTURAL` → `THREE_D,TWO_D,ENG_DOCUMENT`。老值只能绑部件，3D/2D 图纸绑不上（候选列表把 `STRUCTURAL` 解析到 PART 根）。`object_type` 自 v0.3.6 起支持逗号多值（`splitTypes`），代码侧已就绪，只差数据：
+
+```sql
+-- 模板层与实例层都要改：实例 ck_deliverable 展开时快照了这个字段，候选过滤读的是实例
+UPDATE ck_deliverable_template SET object_type = 'THREE_D,TWO_D,ENG_DOCUMENT', updated_at = NOW()
+ WHERE code = 'DLV-STRUCT-DRAWING' AND object_type = 'STRUCTURAL';
+UPDATE ck_deliverable SET object_type = 'THREE_D,TWO_D,ENG_DOCUMENT', updated_at = NOW()
+ WHERE template_code = 'DLV-STRUCT-DRAWING' AND object_type = 'STRUCTURAL';
+```
+
+- **各方法论的阶段管理对象加上 `ENG_DOCUMENT`**：`smart-hardware-ipd`（IPD，6 阶段）、`automotive-apqp`、`military-gjb`、`traditional-stage-gate` 的 `stages.json` 都改了 `managedObjectTypes`。不加的话阶段页看不到「工程文档」这一入口（前端按 `stage.managedObjectTypes` 决定阶段管理哪些对象）。同样要改模板与实例两层：
+
+```sql
+-- 以 IPD 为例；其它方法论把 industry / 阶段码换成对应值即可
+UPDATE ck_stage_template
+   SET managed_object_types = CASE code WHEN 'IPD_RELEASE' THEN '["DOCUMENT","ENG_DOCUMENT"]'
+                                        ELSE '["FUNCTIONAL","DOCUMENT","ENG_DOCUMENT"]' END,
+       updated_at = NOW()
+ WHERE industry = 'IPD'
+   AND code IN ('IPD_CONCEPT','IPD_PLAN','IPD_DEVELOP','IPD_VERIFY','IPD_RELEASE','IPD_LIFECYCLE')
+   AND managed_object_types NOT LIKE '%ENG_DOCUMENT%';
+
+-- 实例：项目建阶段时从模板复制了一份
+UPDATE ck_stage
+   SET managed_object_types = CASE code WHEN 'IPD_RELEASE' THEN '["DOCUMENT","ENG_DOCUMENT"]'
+                                        ELSE '["FUNCTIONAL","DOCUMENT","ENG_DOCUMENT"]' END,
+       updated_at = NOW()
+ WHERE code IN ('IPD_CONCEPT','IPD_PLAN','IPD_DEVELOP','IPD_VERIFY','IPD_RELEASE','IPD_LIFECYCLE')
+   AND managed_object_types IS NOT NULL
+   AND managed_object_types NOT LIKE '%ENG_DOCUMENT%';
+```
+
 ### 其他改进
 
 - **IAM**：Tenant 服务与认证配置调整
@@ -37,6 +118,8 @@
 - **Product**：`MetricFacts` / `MetricEvaluator` 指标取数改进
 - **Resource**：`ResourceLibrary` 查询优化
 - **行业包**：6 个包的 `stages` / `softtypes` / `forms` / `pack` 元信息更新，适配 ECAD 软类型与阶段
+- **行业包 · 页面布局可重刷**：安装参数新增 `{"params":{"pageLayout":{"overwrite":true}}}`。默认仍是"已有布局不覆盖、只补新增字段"（布局是租户会在类型页设计器里改的东西），只有显式开关时才按包内定义**整条重写**，并只写内容确有变化的记录（`jsonb` 读回键序会重排，用 `readTree` 等价比较判定，不靠字符串比对）。预演（`/plan`）带同样参数即可先看"将重写多少条"，不写库
+- **行业包 · 布局归属（修复重刷来回翻）**：`pageLayouts.byHost` 是"宿主通用兜底"，`byCode` 是"本包对该类型的显式声明"。跨包链条里两者会抢同一行（platform-base 的 `ENG_DOCUMENT` 兜底 ↔ electronics-core 的 `SYMBOL` / `FOOTPRINT` / `DATASHEET` 专用），导致每次安装互相覆盖、永远报"内容有变化"。修法：安装前先把**整条链**（含子包）的 `pageLayouts.byCode` 类型码收进 `PAGE_LAYOUT` 声明集合，`byHost` 阶段**完全不碰**这些类型（连"补缺失字段"也不做）。副作用：某包若想让宿主通用布局也管理这些类型的 `list/detail`，需在自己的 `byCode` 里一并声明
 - **schema.sql**：新增 ECAD 相关表结构
 
 ---

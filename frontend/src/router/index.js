@@ -250,6 +250,12 @@ const routes = [
         meta: { title: '企业信息' }
       },
       {
+        path: 'org/license',
+        name: 'OrgLicense',
+        component: () => import('@/views/org/LicenseManage.vue'),
+        meta: { title: '授权信息' }
+      },
+      {
         path: 'org/dept',
         name: 'OrgDept',
         component: () => import('@/views/org/OrgPage.vue'),
@@ -309,6 +315,7 @@ const ADMIN_ROUTES = [
   '/system/security',
   '/system/storage',
   '/org/users',
+  '/org/license',
   '/org/roles',
   '/org/dept',
   '/org/admins',

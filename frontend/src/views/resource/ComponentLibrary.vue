@@ -104,7 +104,12 @@
             </div>
           </template>
           <template #toolbar>
-            <a-button type="primary" size="small" :disabled="!resourceCtx?.containerOid" @click="openCreateModal">
+            <a-button
+              type="primary"
+              size="small"
+              :disabled="!resourceCtx?.containerOid"
+              @click="props.libCode === 'COMPONENT' ? openCreateModal() : openImportModal()"
+            >
               <PlusOutlined /> {{ libLabel }}{{ libAction }}
             </a-button>
           </template>
@@ -116,6 +121,22 @@
               >
                 <LockOutlined style="color:#fa8c16;font-size:13px" />
               </a-tooltip>
+            </template>
+            <template v-else-if="column.key === 'thumbnail'">
+              <div
+                class="cl-row-thumb-wrap"
+                :class="{ 'is-clickable': !!record.engDocIterationOid }"
+                :title="record.engDocIterationOid ? '三维浏览' : ''"
+                @click="openCadThumb(record)"
+              >
+                <img
+                  v-if="record.thumbnailCkfileOid"
+                  class="cl-row-thumb"
+                  :src="ckFileStreamUrl(record.thumbnailCkfileOid)"
+                  alt="数模缩略图"
+                />
+                <span v-else class="cl-row-thumb-empty">—</span>
+              </div>
             </template>
             <template v-else-if="column.key === 'number'">
               <router-link
@@ -132,14 +153,19 @@
                 {{ record.statusName || record.statusCode || '-' }}
               </a-tag>
             </template>
-            <template v-else-if="column.key === 'checkout'">
-              <a-tag v-if="record.checkedOut" color="orange" size="small">已检出: {{ record.checkedOutBy || '-' }}</a-tag>
-              <a-tag v-else color="green" size="small">已检入</a-tag>
-            </template>
             <template v-else-if="column.key === 'category'">
               <a-tag v-if="record.clsOid && categoryNameMap[record.clsOid]" size="small" color="geekblue">
                 {{ categoryNameMap[record.clsOid] }}
               </a-tag>
+              <span v-else style="color:#bfbfbf">-</span>
+            </template>
+            <template v-else-if="column.key === 'engDoc'">
+              <a-tooltip v-if="record.engDocOid" :title="`${record.engDocName || record.cadName || ''} ${record.cadFileName || ''}`">
+                <span class="cl-eng-doc">
+                  {{ record.engDocNumber || record.cadName || record.engDocOid }}
+                  <a-tag v-if="record.cadVersion" color="blue" size="small">{{ record.cadVersion }}</a-tag>
+                </span>
+              </a-tooltip>
               <span v-else style="color:#bfbfbf">-</span>
             </template>
             <template v-else-if="column.key === 'name'">
@@ -198,19 +224,85 @@
         v-model="form"
       />
     </a-modal>
+
+    <!-- 标准件 / 通用件批量导入：Excel 描述 + CAD zip -->
+    <a-modal
+      v-model:visible="importModalVisible"
+      :title="`${libLabel}${libAction}`"
+      :ok-text="importFinished ? '完成' : '开始导入'"
+      :cancel-text="importFinished ? '关闭' : '取消'"
+      :confirm-loading="importSaving"
+      :ok-button-props="{ disabled: !importFinished && (!importExcelFile || !importZipFile) }"
+      width="640px"
+      centered
+      @ok="confirmImport"
+      @cancel="resetImportModal"
+    >
+      <div class="cl-import-tip">
+        导入需要两个文件：Excel 描述表 + CAD 文件 zip 包；「CAD描述文件名」指定该行 zip 内原文件，「STEP文件名」可选，填写且 zip 中存在时会生成轻量化与缩略图；「分类」可填编码 / 名称 / OID，留空则用页面选中分类。
+      </div>
+      <div class="cl-import-row">
+        <span class="cl-import-label">导入分类</span>
+        <span>{{ selectedCategoryOids.length === 1 ? (categoryNameMap[selectedCategoryOids[0]] || selectedCategoryOids[0]) : '全部 / 不指定' }}</span>
+      </div>
+      <div class="cl-import-row">
+        <a-button type="link" size="small" :loading="templateLoading" @click="downloadTemplate">
+          <template #icon><DownloadOutlined /></template>
+          下载 Excel 模板
+        </a-button>
+      </div>
+      <div class="cl-import-file">
+        <a-upload
+          :before-upload="f => { importExcelFile = f; return false }"
+          :show-upload-list="false"
+          accept=".xlsx"
+        >
+          <a-button :disabled="importFinished">选择 Excel 表格</a-button>
+        </a-upload>
+        <span class="cl-import-file-name">{{ importExcelFile?.name || '未选择' }}</span>
+      </div>
+      <div class="cl-import-file">
+        <a-upload
+          :before-upload="f => { importZipFile = f; return false }"
+          :show-upload-list="false"
+          accept=".zip"
+        >
+          <a-button :disabled="importFinished">选择 CAD zip 包</a-button>
+        </a-upload>
+        <span class="cl-import-file-name">{{ importZipFile?.name || '未选择' }}</span>
+      </div>
+      <a-alert
+        v-if="importResult"
+        class="cl-import-result"
+        :type="importResult.failCount ? 'warning' : 'success'"
+        show-icon
+        :message="`共 ${importResult.total} 行，成功 ${importResult.successCount} 行，失败 ${importResult.failCount} 行`"
+      >
+        <template #description>
+          <div v-if="importResult.failCount" class="cl-import-errors">
+            <div v-for="err in importResult.errors" :key="err.row">第 {{ err.row }} 行：{{ err.message }}</div>
+          </div>
+        </template>
+      </a-alert>
+      <div v-if="importFinished" class="cl-import-again">
+        <a-button type="link" size="small" @click="resetImportModal">重新导入</a-button>
+        <span>如需继续导入其它数据，请先清空当前结果</span>
+      </div>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import { message, Empty } from 'ant-design-vue'
-import { FolderOutlined, PlusOutlined, ApartmentOutlined, LockOutlined, CaretDownOutlined } from '@ant-design/icons-vue'
+import { FolderOutlined, PlusOutlined, ApartmentOutlined, LockOutlined, CaretDownOutlined, DownloadOutlined } from '@ant-design/icons-vue'
 import DataTable from '@/components/DataTable.vue'
 import DynamicForm from '@/components/DynamicForm.vue'
 import PartRowActionMenu from '@/components/PartRowActionMenu.vue'
 import {
   getLibraryCategoryTree, getElectronicComponents,
-  createPart,
+  createPart, downloadComponentImportTemplate, importComponents, ckFileStreamUrl,
 } from '@/api'
 
 const aEmptyImage = Empty
@@ -219,6 +311,22 @@ const props = defineProps({
   /** 资源子库 code：COMPONENT（元器件库）/ STD_PART（标准件库）/ GEN_PART（通用件库） */
   libCode: { type: String, default: 'COMPONENT' },
 })
+const router = useRouter()
+
+/** 缩略图即三维浏览入口：跳独立页面，页面自己按迭代查最新转换记录 */
+function openCadThumb(record) {
+  if (!record?.engDocIterationOid) return
+  router.push({
+    name: 'CadViewer',
+    params: { iterationOid: record.engDocIterationOid },
+    query: {
+      code: record.engDocNumber || undefined,
+      title: record.cadName || undefined,
+      version: record.cadVersion || undefined,
+      fileOid: record.sourceCkfileOid || undefined,
+    },
+  })
+}
 
 /**
  * 资源库按钮 / 弹窗标题的**前半段**（只用于这两处）。
@@ -426,14 +534,14 @@ const categorySelectData = computed(() => {
 // ==================== 清单（ELECTRONIC 软类型的 Part） ====================
 const componentColumns = [
   { title: '', dataIndex: 'checkedOut', key: 'checkout_status', width: 32, align: 'center' },
+  { title: '', key: 'thumbnail', width: 64, align: 'center' },
   { title: '编码', key: 'number', width: 170 },
   { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
+  { title: '关联工程数据', key: 'engDoc', width: 180 },
   { title: '版本', key: 'displayVersion', width: 70, align: 'center' },
   { title: '生命周期', key: 'status', width: 90 },
-  { title: '检出', key: 'checkout', width: 110 },
   { title: '分类', key: 'category', width: 130 },
   { title: '描述', dataIndex: 'description', key: 'description', ellipsis: true },
-  { title: '创建时间', dataIndex: 'createdAt', key: 'createdAt', width: 170 },
   { title: '操作', key: 'action', width: 130, align: 'center' },
 ]
 
@@ -453,6 +561,87 @@ function statusColor(code) {
 const componentList = ref([])
 const componentLoading = ref(false)
 const resourceCtx = ref(null)      // { containerOid, containerType, stageOid }
+
+// ==================== 标准件 / 通用件批量导入 ====================
+const importModalVisible = ref(false)
+const importExcelFile = ref(null)
+const importZipFile = ref(null)
+const importSaving = ref(false)
+const templateLoading = ref(false)
+const importResult = ref(null)
+const importFinished = ref(false)
+
+function resetImportModal() {
+  importExcelFile.value = null
+  importZipFile.value = null
+  importResult.value = null
+  importFinished.value = false
+}
+
+function openImportModal() {
+  if (!resourceCtx.value?.containerOid) {
+    message.warning('企业资源容器未就绪，请检查后端初始化')
+    return
+  }
+  resetImportModal()
+  importModalVisible.value = true
+}
+
+async function downloadTemplate() {
+  templateLoading.value = true
+  try {
+    const res = await downloadComponentImportTemplate(props.libCode)
+    const blob = res instanceof Blob ? res : new Blob([res])
+    const name = props.libCode === 'GEN_PART' ? '通用件导入模板.xlsx' : '标准件导入模板.xlsx'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    message.error('模板下载失败：' + (e?.message || e))
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+async function confirmImport() {
+  if (importFinished.value) {
+    importModalVisible.value = false
+    resetImportModal()
+    return
+  }
+  if (!importExcelFile.value || !importZipFile.value) {
+    message.warning('请选择 Excel 表格和 CAD zip 包')
+    return
+  }
+  const ctx = resourceCtx.value
+  importSaving.value = true
+  try {
+    const fd = new FormData()
+    fd.append('libCode', props.libCode)
+    fd.append('containerOid', ctx.containerOid)
+    fd.append('containerType', ctx.containerType || 'CORP_RESOURCE')
+    if (ctx.stageOid) fd.append('stageOid', ctx.stageOid)
+    if (selectedCategoryOids.value.length === 1) fd.append('clsOid', selectedCategoryOids.value[0])
+    fd.append('excel', importExcelFile.value)
+    fd.append('zip', importZipFile.value)
+    const res = await importComponents(fd)
+    importResult.value = res?.data || null
+    importFinished.value = true
+    if (res?.code === 200) {
+      message.success(`导入完成：成功 ${res.data?.successCount || 0} 行，失败 ${res.data?.failCount || 0} 行`)
+      await loadComponents()
+    } else {
+      message.error(res?.message || '导入失败')
+    }
+  } catch (e) {
+    message.error('导入失败：' + (e?.message || e))
+  } finally {
+    importSaving.value = false
+  }
+}
 
 function fmtTime(str) {
   if (!str) return '-'
@@ -737,6 +926,72 @@ onMounted(async () => {
   color: #595959;
 }
 .cl-create-type-hint {
+  color: #bfbfbf;
+  font-size: 12px;
+}
+.cl-import-tip {
+  background: #e6f4ff;
+  border: 1px solid #91caff;
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: #0958d9;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+.cl-import-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.cl-import-label {
+  color: #8c8c8c;
+  min-width: 60px;
+}
+.cl-import-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.cl-import-file-name {
+  color: #595959;
+  font-size: 12px;
+}
+.cl-import-result {
+  margin-top: 12px;
+}
+.cl-import-errors {
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+}
+.cl-import-again {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+.cl-row-thumb-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cl-row-thumb-wrap.is-clickable {
+  cursor: pointer;
+}
+.cl-row-thumb {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+  background: #fafafa;
+}
+.cl-row-thumb-empty {
   color: #bfbfbf;
   font-size: 12px;
 }

@@ -123,6 +123,11 @@ public class TenantServiceImpl implements TenantService {
     }
 
     @Override
+    public List<Tenant> listReviewed() {
+        return tenantMapper.selectReviewed();
+    }
+
+    @Override
     @Transactional
     public void approve(String tenantOid, String approvedBy) {
         Tenant tenant = tenantMapper.selectByOid(tenantOid);

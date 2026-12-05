@@ -112,12 +112,49 @@ public interface PostgreSqlResourceLibraryMapper extends ResourceLibraryMapper {
             "COALESCE(ls.status_display_name, "
             + "(SELECT COALESCE(d.display_name, d.name) FROM ck_lifecycle_status d "
             + "WHERE d.code = i.status AND d.tenant_oid = p.tenant_oid LIMIT 1), "
-            + "i.status) AS \"statusName\" " +
+            + "i.status) AS \"statusName\", " +
+            // 标准件/通用件对应的三维数模：Part 迭代 -> eng_doc_part_link -> 工程数据迭代 -> CKFile/缩略图
+            "cad.eng_doc_oid AS \"engDocOid\", " +
+            "cad.eng_doc_number AS \"engDocNumber\", " +
+            "cad.eng_doc_name AS \"engDocName\", " +
+            "cad.eng_doc_iteration_oid AS \"engDocIterationOid\", " +
+            "cad.cad_version AS \"cadVersion\", " +
+            "cad.cad_name AS \"cadName\", " +
+            "cad.cad_file_name AS \"cadFileName\", " +
+            "cad.source_ckfile_oid AS \"sourceCkfileOid\", " +
+            "cad.thumbnail_ckfile_oid AS \"thumbnailCkfileOid\" " +
             "FROM ck_part p " +
             "LEFT JOIN ck_part_iteration i ON i.master_oid = p.oid AND i.latest = TRUE " +
             "LEFT JOIN ck_lifecycle_template_state ls "
             + "ON ls.iteration_oid = i.lifecycle_template_iteration_oid AND ls.status_code = i.status "
             + "AND ls.tenant_oid = p.tenant_oid " +
+            "LEFT JOIN LATERAL (" +
+            " SELECT ed.oid AS eng_doc_oid, ed.number AS eng_doc_number, ed.name AS eng_doc_name, " +
+            " ei.oid AS eng_doc_iteration_oid, " +
+            " ei.display_version AS cad_version, ei.cad_name AS cad_name, " +
+            " f.file_name AS cad_file_name, ei.ckfile_oid AS source_ckfile_oid, " +
+            " cv.thumbnail_ckfile_oid AS thumbnail_ckfile_oid " +
+            " FROM ck_eng_doc_part_link l " +
+            " JOIN ck_eng_document ed ON ed.oid = l.eng_document_oid " +
+            " JOIN ck_eng_document_iteration ei ON ei.master_oid = ed.oid AND ei.delete_mark = FALSE " +
+            " AND (ei.oid = l.eng_doc_iteration_oid " +
+            "      OR (l.eng_doc_iteration_oid IS NULL AND ei.latest = TRUE)) " +
+            " LEFT JOIN ck_file f ON f.oid = ei.ckfile_oid " +
+            " LEFT JOIN LATERAL (" +
+            "  SELECT c.thumbnail_ckfile_oid FROM ck_cad_visualization c " +
+            "  WHERE (c.eng_doc_iteration_oid = ei.oid " +
+            "     OR (c.eng_doc_iteration_oid = ei.derived_from_oid " +
+            "         AND EXISTS (SELECT 1 FROM ck_eng_document_iteration src " +
+            "                     WHERE src.oid = ei.derived_from_oid AND src.ckfile_oid = ei.ckfile_oid))) " +
+            "  ORDER BY (c.eng_doc_iteration_oid = ei.oid) DESC, c.created_at DESC LIMIT 1" +
+            " ) cv ON TRUE " +
+            " WHERE (l.part_iteration_oid = i.oid " +
+            "    OR l.part_iteration_oid IN (SELECT s.oid FROM ck_part_iteration s WHERE s.master_oid = p.oid)) " +
+            " AND (l.link_type = 'THREE_D' OR l.link_type = 'ENG_DOCUMENT' OR l.link_type IS NULL) " +
+            " ORDER BY (l.part_iteration_oid = i.oid) DESC, (l.assoc_type = 'OWNER') DESC, " +
+            " l.sort_order ASC, l.created_at DESC " +
+            " LIMIT 1" +
+            ") cad ON TRUE " +
             "<where>" +
             "p.type_definition_code IN " +
             "<foreach item='t' collection='typeCodes' open='(' separator=',' close=')'>#{t}</foreach>" +

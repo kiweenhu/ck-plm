@@ -48,6 +48,9 @@ public class CKFile extends BaseEntity implements TenantEntity {
     /** 文件 MIME 类型（LOCAL 模式自动识别，URL 模式用户可选填） */
     private String mimeType;
 
+    /** 文件内容 SHA-256 指纹（64 位小写 hex），用于增量检入对比 */
+    private String digest;
+
     /** 租户 oid（引用 ck_tenant.oid） */
     private String tenantOid;
 
@@ -99,6 +102,9 @@ public class CKFile extends BaseEntity implements TenantEntity {
 
     public String getMimeType() { return mimeType; }
     public void setMimeType(String mimeType) { this.mimeType = mimeType; }
+
+    public String getDigest() { return digest; }
+    public void setDigest(String digest) { this.digest = digest; }
 
     @Override
     public String getTenantOid() { return tenantOid; }

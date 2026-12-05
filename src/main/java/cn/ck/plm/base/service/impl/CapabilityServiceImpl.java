@@ -9,32 +9,151 @@ package cn.ck.plm.base.service.impl;
 
 import cn.ck.plm.base.entity.TenantCapability;
 import cn.ck.plm.base.mapper.TenantCapabilityMapper;
+import cn.ck.plm.base.pack.capability.PlatformCapabilities;
+import cn.ck.plm.base.pack.loader.IndustryPackLoader;
+import cn.ck.plm.base.pack.model.PackSource;
 import cn.ck.plm.base.service.api.CapabilityService;
 import cn.ck.plm.base.util.TenantContext;
+import cn.ck.plm.iam.entity.Tenant;
+import cn.ck.plm.iam.mapper.TenantMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * {@link CapabilityService} 的实现。
  *
  * <p>租户显式传入（与 {@code TenantCapabilityMapper} 的口径一致）：账本的写入方就写明
  * "不必依赖自动注入"，读侧也照此办理，避免"当前上下文租户"与"目标租户"不一致时的意外。
+ *
+ * <h3>能力账本自愈（2026-11-27）</h3>
+ * <p>现象：租户已选 IPD 行业，但系列/型号页「交付件 / 阶段门 / 整机视图」入口消失。
+ * 根因：这些能力是后登记到 {@link PlatformCapabilities} 的，若该租户在登记前完成初始化，
+ * 或只改了租户行业字段而未重装 IPD 包，{@code ck_tenant_capability} 里就缺对应行 ——
+ * 入口按账本判定，于是整批消失（见 CHANGELOG 1397 行）。
+ *
+ * <p>修复：读账本前做一次<b>幂等自愈</b> —— 对"已选 IPD 行业（devMethodCode=IPD / industryPackCode
+ * 指向 smart-hardware-ipd）"且账本缺行的租户，按 IPD 包 {@code capabilities.json} 补写
+ * （仅平台已实现、默认开启的能力）。同样尊重管理员手动关闭：账本已有行（enabled=false）不覆盖。
+ * 每个租户只尝试一次，避免每次读能力都全量比对。
  */
 @Service
 public class CapabilityServiceImpl implements CapabilityService {
 
-    private final TenantCapabilityMapper capabilityMapper;
+    private static final Logger log = LoggerFactory.getLogger(CapabilityServiceImpl.class);
 
-    public CapabilityServiceImpl(TenantCapabilityMapper capabilityMapper) {
+    /** IPD 行业包坐标（用于自愈时定位能力声明） */
+    private static final String IPD_PACK_ID = "smart-hardware-ipd@1.0.0";
+
+    private final TenantCapabilityMapper capabilityMapper;
+    private final TenantMapper tenantMapper;
+    private final IndustryPackLoader packLoader;
+
+    /** 已尝试过自愈的租户，避免每次 /api/capabilities 都重复比对 */
+    private final Set<String> selfHealedTenants = ConcurrentHashMap.newKeySet();
+
+    public CapabilityServiceImpl(TenantCapabilityMapper capabilityMapper,
+                                 TenantMapper tenantMapper,
+                                 IndustryPackLoader packLoader) {
         this.capabilityMapper = capabilityMapper;
+        this.tenantMapper = tenantMapper;
+        this.packLoader = packLoader;
     }
 
     @Override
     public List<TenantCapability> listEnabled() {
-        return capabilityMapper.selectByTenant(TenantContext.get());
+        String tenantOid = TenantContext.get();
+        selfHealIpdCapabilities(tenantOid);
+        return capabilityMapper.selectByTenant(tenantOid);
+    }
+
+    /**
+     * 对已选 IPD 行业的租户补齐遗漏的能力账本行。幂等、只补缺失、不覆盖已有行。
+     * 任何异常都只告警不抛出 —— 能力读取不能因为自愈失败而整体失败。
+     */
+    private void selfHealIpdCapabilities(String tenantOid) {
+        if (tenantOid == null || TenantContext.isPlatform(tenantOid)
+                || TenantContext.DEFAULT_TENANT_OID.equals(tenantOid)) {
+            return;
+        }
+        try {
+            Tenant tenant = tenantMapper.selectByOid(tenantOid);
+            if (tenant == null || !isIpdTenant(tenant)) {
+                return;
+            }
+            PackSource source = packLoader.find(IPD_PACK_ID);
+            if (source == null) {
+                log.warn("能力自愈：找不到 IPD 行业包 {}，跳过账本补齐", IPD_PACK_ID);
+                return;
+            }
+            Object node = source.getCapabilities().get("capabilities");
+            if (!(node instanceof List)) {
+                return;
+            }
+            // 确认是 IPD 租户且包可用后才占位，避免首次条件未就绪而永久跳过
+            if (!selfHealedTenants.add(tenantOid)) {
+                return;
+            }
+            int added = 0;
+            for (Object element : (List<?>) node) {
+                if (!(element instanceof Map)) continue;
+                Map<?, ?> def = (Map<?, ?>) element;
+                String code = def.get("code") == null ? null : String.valueOf(def.get("code"));
+                if (code == null || code.isEmpty()) continue;
+                if (!PlatformCapabilities.isImplemented(code)) continue;
+                if (Boolean.FALSE.equals(def.get("default"))) continue;
+                if (capabilityMapper.exists(tenantOid, code) > 0) continue;
+                try {
+                    TenantCapability row = new TenantCapability();
+                    row.setOid(UUID.randomUUID().toString());
+                    row.setTenantOid(tenantOid);
+                    row.setCapabilityCode(code);
+                    row.setCapabilityName(def.get("name") == null ? code : String.valueOf(def.get("name")));
+                    row.setEnabled(true);
+                    row.setSourcePack(source.getId());
+                    row.setNote(def.get("note") == null ? null : String.valueOf(def.get("note")));
+                    row.setCreator("system");
+                    row.setUpdater("system");
+                    LocalDateTime now = LocalDateTime.now();
+                    row.setCreatedAt(now);
+                    row.setUpdatedAt(now);
+                    capabilityMapper.insert(row);
+                    added++;
+                } catch (Exception e) {
+                    log.warn("能力自愈：租户 {} 补写能力 {} 失败 - {}", tenantOid, code, e.getMessage());
+                }
+            }
+            if (added > 0) {
+                log.info("能力自愈：租户 {}（IPD）补齐 {} 项能力到账本", tenantOid, added);
+            }
+        } catch (Exception e) {
+            log.warn("能力自愈：租户 {} 检查 IPD 行业失败 - {}", tenantOid, e.getMessage());
+        }
+    }
+
+    /**
+     * 是否选择了 IPD 变体：devMethodCode=IPD（方法论）/ industryPackCode 指向 smart-hardware-ipd /
+     * industryCode=SMART_HARDWARE（该变体的行业码）。三者任一命中即可。
+     */
+    private boolean isIpdTenant(Tenant tenant) {
+        String devMethod = tenant.getDevMethodCode();
+        if (devMethod != null && "IPD".equalsIgnoreCase(devMethod.trim())) {
+            return true;
+        }
+        String packCode = tenant.getIndustryPackCode();
+        if (packCode != null && packCode.toLowerCase().startsWith("smart-hardware-ipd")) {
+            return true;
+        }
+        String industry = tenant.getIndustryCode();
+        return industry != null && "SMART_HARDWARE".equalsIgnoreCase(industry.trim());
     }
 
     @Override

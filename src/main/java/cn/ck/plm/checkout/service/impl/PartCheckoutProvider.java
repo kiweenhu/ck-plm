@@ -23,6 +23,12 @@ import cn.ck.plm.bom.mapper.BomSubstituteLinkMapper;
 import cn.ck.plm.checkout.dto.CheckoutVO;
 import cn.ck.plm.checkout.service.api.CheckoutProvider;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
+import cn.ck.plm.document.entity.EngDocPartLink;
+import cn.ck.plm.document.mapper.EngDocPartLinkMapper;
+import cn.ck.plm.part.entity.PartDescribeLink;
+import cn.ck.plm.part.entity.PartReferenceLink;
+import cn.ck.plm.part.mapper.PartDescribeLinkMapper;
+import cn.ck.plm.part.mapper.PartReferenceLinkMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -53,6 +59,9 @@ public class PartCheckoutProvider implements CheckoutProvider {
     private final BomLinksMapper bomLinksMapper;
     private final BomSubstituteLinkMapper bomSubstituteLinkMapper;
     private final BomSubstituteGroupMapper bomSubstituteGroupMapper;
+    private final EngDocPartLinkMapper engDocPartLinkMapper;
+    private final PartDescribeLinkMapper describeLinkMapper;
+    private final PartReferenceLinkMapper referenceLinkMapper;
     /** 状态 code → 显示名（列表给"人看得懂"的那个字，见 LifecycleStatusService#displayName） */
     private final LifecycleStatusService lifecycleStatusService;
 
@@ -62,6 +71,9 @@ public class PartCheckoutProvider implements CheckoutProvider {
                                  BomLinksMapper bomLinksMapper,
                                  BomSubstituteLinkMapper bomSubstituteLinkMapper,
                                  BomSubstituteGroupMapper bomSubstituteGroupMapper,
+                                 EngDocPartLinkMapper engDocPartLinkMapper,
+                                 PartDescribeLinkMapper describeLinkMapper,
+                                 PartReferenceLinkMapper referenceLinkMapper,
                                  LifecycleStatusService lifecycleStatusService) {
         this.partMapper = partMapper;
         this.iterationMapper = iterationMapper;
@@ -70,6 +82,9 @@ public class PartCheckoutProvider implements CheckoutProvider {
         this.bomLinksMapper = bomLinksMapper;
         this.bomSubstituteLinkMapper = bomSubstituteLinkMapper;
         this.bomSubstituteGroupMapper = bomSubstituteGroupMapper;
+        this.engDocPartLinkMapper = engDocPartLinkMapper;
+        this.describeLinkMapper = describeLinkMapper;
+        this.referenceLinkMapper = referenceLinkMapper;
         this.lifecycleStatusService = lifecycleStatusService;
     }
 
@@ -166,11 +181,102 @@ public class PartCheckoutProvider implements CheckoutProvider {
         // 连同行上的局部替代一起复制（替代挂在 BOM 行上，行 oid 换成新的，不跟着复制就会丢）
         copyBomLinksToIteration(currentIter.getOid(), copy.getOid(), user);
 
+        // 复制「部件 ↔ 资料」类关系：CAD 描述（三维/二维/工程图/图符/封装/Datasheet）
+        // 与 说明/参考文档。这些关系挂在**零件迭代**上，不复制就随检出一起消失。
+        copyLinkRelations(currentIter.getOid(), copy.getOid(), user);
+
         log.info("检出成功: partOid={}, {}.{} -> {}.{}, user={}", entityOid,
                 currentIter.getRevision(), currentIter.getIteration(),
                 copy.getRevision(), copy.getIteration(), user);
 
         recordActivity(user, "检出部件", part);
+    }
+
+    /**
+     * 把源迭代上的「资料类」关系复制到检出产生的新迭代。
+     *
+     * <p>覆盖的都是 {@code part_iteration_oid} 级的三处关系：
+     * <ul>
+     *   <li>{@code ck_eng_doc_part_link} —— CAD 描述（三维 / 二维 / 工程图 / 图符 / 封装 / Datasheet）；</li>
+     *   <li>{@code ck_doc_part_link}（DESCRIBES）—— 说明文档；</li>
+     *   <li>{@code ck_doc_part_link}（REFERENCE）—— 参考文档。</li>
+     * </ul>
+     *
+     * <p>不复制就会"丢数据"：这些关系写在零件迭代上，检出新建了迭代，新迭代一行都没有 ——
+     * 用户看到的就是"我刚关联的三维模型 / 说明书不见了"。{@code includeOtherIterations}
+     * 那类查询兜底只是补显示，新版本自身仍然空着，按版本回溯还是查不到；从源头复制才是本体。
+     *
+     * <p>复制的是<b>关系</b>不是文件：被关联的工程数据 / 文档原样指过去；
+     * 锁定到具体版本的（{@code *iteration_oid} 非空）也照抄，不擅自改成"跟随最新"。
+     * 双向替代（{@code ck_part_alternate_link}）挂在零件主对象上、天生跨版本，不在复制范围内。
+     */
+    private void copyLinkRelations(String sourceIterationOid, String targetIterationOid, String user) {
+        LocalDateTime now = LocalDateTime.now();
+
+        int engDocs = 0;
+        for (EngDocPartLink source : engDocPartLinkMapper.selectByPartIterationOid(sourceIterationOid)) {
+            EngDocPartLink copy = new EngDocPartLink();
+            copy.setOid(UUID.randomUUID().toString());
+            copy.setEngDocumentOid(source.getEngDocumentOid());
+            copy.setEngDocIterationOid(source.getEngDocIterationOid());
+            copy.setPartIterationOid(targetIterationOid);
+            copy.setAssocType(source.getAssocType());
+            copy.setLinkType(source.getLinkType());
+            copy.setBuildStructure(source.isBuildStructure());
+            copy.setBuildAttribute(source.isBuildAttribute());
+            copy.setBuildRepresentation(source.isBuildRepresentation());
+            copy.setAssocSource(source.getAssocSource());
+            copy.setPrimary(source.isPrimary());
+            copy.setSortOrder(source.getSortOrder());
+            copy.setTenantOid(source.getTenantOid());
+            copy.setCreator(user);
+            copy.setUpdater(user);
+            copy.setCreatedAt(now);
+            copy.setUpdatedAt(now);
+            engDocPartLinkMapper.insert(copy);
+            engDocs++;
+        }
+
+        int describes = 0;
+        for (PartDescribeLink source : describeLinkMapper.selectByPartIterationOid(sourceIterationOid)) {
+            PartDescribeLink copy = new PartDescribeLink();
+            copy.setOid(UUID.randomUUID().toString());
+            copy.setPartIterationOid(targetIterationOid);
+            copy.setDocMasterOid(source.getDocMasterOid());
+            copy.setDocIterationOid(source.getDocIterationOid());
+            copy.setResolvedIterationOid(source.getResolvedIterationOid());
+            copy.setCategory(source.getCategory());
+            copy.setTenantOid(source.getTenantOid());
+            copy.setCreator(user);
+            copy.setUpdater(user);
+            copy.setCreatedAt(now);
+            copy.setUpdatedAt(now);
+            describeLinkMapper.insert(copy);
+            describes++;
+        }
+
+        int references = 0;
+        for (PartReferenceLink source : referenceLinkMapper.selectByPartIterationOid(sourceIterationOid)) {
+            PartReferenceLink copy = new PartReferenceLink();
+            copy.setOid(UUID.randomUUID().toString());
+            copy.setPartIterationOid(targetIterationOid);
+            copy.setDocMasterOid(source.getDocMasterOid());
+            copy.setDocIterationOid(source.getDocIterationOid());
+            copy.setResolvedIterationOid(source.getResolvedIterationOid());
+            copy.setCategory(source.getCategory());
+            copy.setTenantOid(source.getTenantOid());
+            copy.setCreator(user);
+            copy.setUpdater(user);
+            copy.setCreatedAt(now);
+            copy.setUpdatedAt(now);
+            referenceLinkMapper.insert(copy);
+            references++;
+        }
+
+        if (engDocs + describes + references > 0) {
+            log.info("检出复制关联: source={}, target={}, CAD/工程数据={}, 说明文档={}, 参考文档={}",
+                    sourceIterationOid, targetIterationOid, engDocs, describes, references);
+        }
     }
 
     /** 将源迭代的全部 BOM 行复制到目标迭代（检出时保留 BOM 结构），行上的局部替代一并复制 */

@@ -336,6 +336,11 @@ const props = defineProps({
    */
   business: { type: Object, default: null },
   /**
+   * 初始业务对象清单：不传时只放 business 一条。
+   * 装配体发起评审时由调用方展开子孙件，第一条仍是选中的装配体（决定流程解析口径）。
+   */
+  initialEntities: { type: Array, default: () => [] },
+  /**
    * 直传流程 key：非空时**跳过「类型 + 状态 → 流程」解析**，直接按该 key 准备发起
    * （仍做部署判定与"该对象是否已有流程在执行"的闸门）。
    *
@@ -742,9 +747,12 @@ function removeEntity(index) {
 }
 
 watch(() => props.visible, (open) => {
-  // 每次打开都是一次新的发起：清单回到"只有进来的那个对象"，
+  // 每次打开都是一次新的发起：清单回到调用方给的初始批次（默认只有进来的那个对象），
   // 上一轮加的对象若残留，下次发起会莫名其妙多关联几个
-  entities.value = props.business ? [props.business] : []
+  const initial = props.initialEntities?.length
+    ? props.initialEntities
+    : (props.business ? [props.business] : [])
+  entities.value = initial.map((e) => ({ ...e }))
   resetPicker()
   // 向导步数不跨次残留：下次打开一律从第 1 步开始
   step.value = 0

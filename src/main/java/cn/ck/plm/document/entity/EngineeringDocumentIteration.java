@@ -10,6 +10,8 @@ package cn.ck.plm.document.entity;
 import cn.ck.plm.base.entity.IterationEntity;
 import cn.ck.plm.base.entity.TenantEntity;
 
+import java.time.LocalDateTime;
+
 /**
  * 工程数据子版本数据对象（EngineeringDocument Iteration）—— 参照 Windchill {@code wt.epm.EPMDocument}。
  *
@@ -42,6 +44,12 @@ public class EngineeringDocumentIteration extends IterationEntity implements Ten
 
     /** 工程数据主文件 oid（指向 CKFile，存储该版本主文件物理元信息，不同版本可关联不同文件） */
     private String ckfileOid;
+
+    /** 3D 检入时由 CAD 源文件导出的 STEP 交换文件 oid（指向 CKFile）；轻量化的实际源 */
+    private String stepCkfileOid;
+
+    /** 检出时间（检出副本迭代上维护） */
+    private LocalDateTime checkedOutAt;
 
     /** CAD 名称（EPMDocument.CADName）：CAD 系统内的名称，如 part_a.prt / assy_top.dwg */
     private String cadName;
@@ -89,6 +97,12 @@ public class EngineeringDocumentIteration extends IterationEntity implements Ten
 
     public String getCkfileOid() { return ckfileOid; }
     public void setCkfileOid(String ckfileOid) { this.ckfileOid = ckfileOid; }
+
+    public String getStepCkfileOid() { return stepCkfileOid; }
+    public void setStepCkfileOid(String stepCkfileOid) { this.stepCkfileOid = stepCkfileOid; }
+
+    public LocalDateTime getCheckedOutAt() { return checkedOutAt; }
+    public void setCheckedOutAt(LocalDateTime checkedOutAt) { this.checkedOutAt = checkedOutAt; }
 
     public String getCadName() { return cadName; }
     public void setCadName(String cadName) { this.cadName = cadName; }

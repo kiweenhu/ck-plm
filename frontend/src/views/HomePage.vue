@@ -49,7 +49,7 @@
           >
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'code'">
-                <a-tag color="blue" size="small">{{ record.code || '-' }}</a-tag>
+                <a-tag color="blue" size="small" :title="record.code || '-'">{{ record.code || '-' }}</a-tag>
               </template>
               <template v-else-if="column.key === 'name'">
                 <a @click="goToEntity(record)">{{ record.name || '-' }}</a>
@@ -222,7 +222,7 @@ function scrollToCheckouts() {
 
 // 列宽按"左栏只占 3/5"来配：编码/类型这种标识类窄一点，名称留出弹性
 const checkoutColumns = [
-  { title: '编码', dataIndex: 'code', key: 'code', width: 110 },
+  { title: '编码', dataIndex: 'code', key: 'code', width: 145 },
   { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
   { title: '类型', dataIndex: 'entityType', key: 'entityType', width: 70 },
   { title: '检出时间', dataIndex: 'checkedOutAt', key: 'checkedOutAt', width: 140 }

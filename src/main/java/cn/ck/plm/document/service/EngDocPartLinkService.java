@@ -27,6 +27,15 @@ public interface EngDocPartLinkService {
     /** 某个零件版本上的全部构建规则 */
     List<EngDocPartLink> findByPartIteration(String partIterationOid);
 
+    /**
+     * 同一零件下所有迭代的构建规则，当前迭代优先。
+     *
+     * <p>给 CAD 描述页签用：检出会新建迭代但不复制关联，只查当前迭代会在部件升版后
+     * 显示"暂无三维模型"。调用方拿 {@code link.partIterationOid} 与当前迭代比较，
+     * 不一致即"沿用自其它版本"。
+     */
+    List<EngDocPartLink> findByPartIterationWithSiblings(String partIterationOid);
+
     /** 某份工程数据（主对象）被哪些零件版本引用 */
     List<EngDocPartLink> findByEngDocument(String engDocumentOid);
 

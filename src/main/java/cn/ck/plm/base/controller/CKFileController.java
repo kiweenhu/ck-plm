@@ -22,8 +22,11 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Map;
 import java.util.UUID;
 
@@ -60,6 +63,28 @@ public class CKFileController {
         return TenantContext.get();
     }
 
+    /** 计算输入流的 SHA-256（64 位小写 hex）；失败返回 null，不阻断上传 */
+    private String sha256Of(InputStream in) {
+        try (InputStream input = in) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = input.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xf, 16));
+                sb.append(Character.forDigit(b & 0xf, 16));
+            }
+            return sb.toString();
+        } catch (IOException | NoSuchAlgorithmException e) {
+            log.warn("计算上传文件 SHA-256 失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** 上传主文档文件（LOCAL 模式） */
     @PostMapping("/upload")
     public ApiResponse<CKFile> upload(@RequestParam("file") MultipartFile file) {
@@ -79,6 +104,7 @@ public class CKFileController {
             ckFile.setFileSize(stored.getFileSize());
             ckFile.setMimeType(file.getContentType());
             ckFile.setStoragePath(stored.getStoragePath());
+            ckFile.setDigest(sha256Of(file.getInputStream()));
             ckFile.setTenantOid(tenantOid);
 
             ckFileService.create(ckFile);
@@ -114,6 +140,23 @@ public class CKFileController {
         CKFile file = ckFileService.findByOid(oid);
         if (file == null) return ApiResponse.fail(404, "文件记录不存在");
         return ApiResponse.ok(file);
+    }
+
+    /**
+     * 批量查询文件指纹（增量检入用）。
+     * POST /api/ckfiles/digests  body: ["oid1", "oid2", ...]
+     * 返回: { "oid1": "sha256hex", "oid2": null }
+     */
+    @PostMapping("/digests")
+    public ApiResponse<Map<String, String>> digests(@RequestBody java.util.List<String> oids) {
+        // 单次批量查询替代 N+1 逐条 findByOid；缺失的 oid 补 null，保持原有返回契约
+        Map<String, String> result = ckFileService.findDigests(oids);
+        if (oids != null) {
+            for (String oid : oids) {
+                if (oid != null && !result.containsKey(oid)) result.put(oid, null);
+            }
+        }
+        return ApiResponse.ok(result);
     }
 
     /** 流式输出文件内容（用于在线预览） */

@@ -167,6 +167,23 @@ public class TenantController {
     }
 
     /**
+     * 已处理台账 —— 平台管理员接口（租户审核页「已处理」页签）。
+     */
+    @GetMapping("/reviewed")
+    public ApiResponse<List<Tenant>> listReviewed() {
+        ApiResponse<Void> permCheck = checkPlatformAdmin();
+        if (permCheck != null) return ApiResponse.fail(403, "仅平台管理员可查看已处理租户");
+        try {
+            List<Tenant> list = tenantService.listReviewed();
+            for (Tenant t : list) t.setAdminPassword(null);
+            return ApiResponse.ok(list);
+        } catch (Exception e) {
+            log.error("查询已处理租户失败", e);
+            return ApiResponse.fail(500, "查询失败");
+        }
+    }
+
+    /**
      * 待审核数量 —— 铃铛 Badge 用（平台管理员接口）。
      */
     @GetMapping("/pending/count")

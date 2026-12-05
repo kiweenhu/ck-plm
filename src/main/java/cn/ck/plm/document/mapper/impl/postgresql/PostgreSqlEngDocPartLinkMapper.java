@@ -82,6 +82,20 @@ public interface PostgreSqlEngDocPartLinkMapper extends EngDocPartLinkMapper {
     @ResultMap("engDocPartLinkResult")
     List<EngDocPartLink> selectByPartIterationOid(@Param("partIterationOid") String partIterationOid);
 
+    /**
+     * 同主对象下所有迭代的关联，当前迭代的排最前。
+     *
+     * <p>{@code (part_iteration_oid = #{partIterationOid}) DESC} 让"本迭代自己关联的"
+     * 优先于"从兄弟迭代沿用过来的"，前端据此判断要不要标"沿用 A.1"。
+     */
+    @Override
+    @Select(SELECT_COLUMNS + "WHERE part_iteration_oid IN "
+            + "(SELECT oid FROM ck_part_iteration WHERE master_oid = #{masterOid}) "
+            + "ORDER BY (part_iteration_oid = #{partIterationOid}) DESC, sort_order, created_at")
+    @ResultMap("engDocPartLinkResult")
+    List<EngDocPartLink> selectByPartMasterOid(@Param("partIterationOid") String partIterationOid,
+                                               @Param("masterOid") String masterOid);
+
     @Override
     @Select(SELECT_COLUMNS + "WHERE eng_document_oid = #{engDocumentOid} ORDER BY sort_order, created_at")
     @ResultMap("engDocPartLinkResult")

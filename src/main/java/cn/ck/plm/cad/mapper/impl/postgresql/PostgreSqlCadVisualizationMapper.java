@@ -148,18 +148,36 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
      *
      * <p><b>转换记录走 LEFT JOIN</b>：没有转换记录说明"还没生成预览"，这类行必须出现 ——
      * 否则用户看到的是"这个产品没有数模"，而不是"有数模但还没转"。
+     *
+     * <p><b>容器范围</b>：当前容器 + 其下属层级（递归子系列 / 型号，两类节点都继续向下）。
+     * 不再并入父系列 —— 型号页只看本型号（及其下级），父系列的整机数模属于父级。
+     * 软删除节点不下钻，租户隔离在 CTE 与最终 WHERE 各做一次。
      */
     @Override
-    @Select("SELECT ed.oid AS \"engDocOid\", ed.number AS \"engDocNumber\", ed.name AS \"engDocName\", "
+    @Select("WITH RECURSIVE all_nodes AS ("
+            + "  SELECT oid, parent_oid FROM ck_product_line "
+            + "    WHERE tenant_oid = #{tenantOid} AND COALESCE(delete_mark, FALSE) = FALSE "
+            + "  UNION "
+            + "  SELECT oid, parent_oid FROM ck_product_model "
+            + "    WHERE tenant_oid = #{tenantOid} AND COALESCE(delete_mark, FALSE) = FALSE "
+            + "), container_scope AS ("
+            + "  SELECT oid FROM all_nodes WHERE oid = #{containerOid} "
+            + "  UNION "
+            + "  SELECT n.oid FROM all_nodes n JOIN container_scope s ON n.parent_oid = s.oid "
+            + ") "
+            + "SELECT ed.oid AS \"engDocOid\", ed.number AS \"engDocNumber\", ed.name AS \"engDocName\", "
             + "ed.container_type AS \"containerType\", ed.container_oid AS \"containerOid\", "
             + "ei.oid AS \"iterationOid\", ei.display_version AS \"iterationVersion\", "
             + "ei.status AS \"iterationStatus\", "
             // 检出状态挂在工程数据迭代上（与物料清单的零件迭代同一套语义），
             // 数模列表要据此显示「已检出: 谁 / 已检入」
             + "ei.checked_out AS \"checkedOut\", ei.checked_out_by AS \"checkedOutBy\", "
+            + "ei.checked_out_at AS \"checkedOutAt\", "
             + "ei.checked_out_comment AS \"checkedOutComment\", "
             + "ei.cad_name AS \"cadName\", ei.cad_type AS \"cadType\", ei.cad_tool AS \"cadTool\", "
-            + "f.oid AS \"sourceCkfileOid\", f.file_name AS \"fileName\", f.file_size AS \"fileSize\", "
+            + "f.oid AS \"sourceCkfileOid\", COALESCE(f.file_name, sf.file_name) AS \"fileName\", "
+            + "COALESCE(f.file_size, sf.file_size) AS \"fileSize\", "
+            + "sf.oid AS \"stepCkfileOid\", sf.file_name AS \"stepFileName\", "
             + "cv.oid AS \"cadVisOid\", cv.status AS \"status\", cv.progress AS \"progress\", "
             + "cv.stage AS \"stage\", cv.error_message AS \"errorMessage\", "
             + "cv.glb_ckfile_oid AS \"glbCkfileOid\", cv.structure_ckfile_oid AS \"structureCkfileOid\", "
@@ -169,7 +187,8 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
             + "FROM ck_eng_document ed "
             + "JOIN ck_eng_document_iteration ei "
             + "  ON ei.master_oid = ed.oid AND ei.latest = TRUE AND ei.delete_mark = FALSE "
-            + "JOIN ck_file f ON f.oid = ei.ckfile_oid "
+            + "LEFT JOIN ck_file f ON f.oid = ei.ckfile_oid "
+            + "LEFT JOIN ck_file sf ON sf.oid = ei.step_ckfile_oid "
             + "LEFT JOIN LATERAL ("
             + "  SELECT c.oid, c.status, c.progress, c.stage, c.error_message, c.glb_ckfile_oid, "
             + "         c.structure_ckfile_oid, c.thumbnail_ckfile_oid, c.lod_ckfile_oid, "
@@ -186,20 +205,14 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
             // 有本迭代自己的记录时一定用它（哪怕更旧），否则会出现"检入后的新转换结果被旧版产物顶掉"
             + "  ORDER BY (c.eng_doc_iteration_oid = ei.oid) DESC, c.created_at DESC LIMIT 1"
             + ") cv ON TRUE "
-            + "WHERE (LOWER(f.file_name) LIKE '%.step' OR LOWER(f.file_name) LIKE '%.stp' "
-            + "    OR LOWER(f.file_name) LIKE '%.iges' OR LOWER(f.file_name) LIKE '%.igs' "
-            + "    OR LOWER(f.file_name) LIKE '%.stl' "
-            // 原生数模：仅归档，不能转轻量化预览（见方法注释的白名单口径）
-            + "    OR LOWER(f.file_name) LIKE '%.catpart' OR LOWER(f.file_name) LIKE '%.catproduct' "
-            + "    OR LOWER(f.file_name) LIKE '%.prt' OR LOWER(f.file_name) LIKE '%.asm' "
-            + "    OR LOWER(f.file_name) LIKE '%.sldprt' OR LOWER(f.file_name) LIKE '%.sldasm') "
-            // 容器口径三条并集：自己、父系列（型号页要看到系列级整机数模）、
-            // 以及下属型号（系列页要汇总各型号的数模；历史数据有直接挂在型号上的）
-            + "  AND (ed.container_oid = #{containerOid} "
-            + "    OR ed.container_oid = (SELECT m.parent_oid FROM ck_product_model m WHERE m.oid = #{containerOid}) "
-            + "    OR ed.container_oid IN (SELECT m2.oid FROM ck_product_model m2 WHERE m2.parent_oid = #{containerOid})) "
+            + "WHERE ( (f.oid IS NOT NULL AND (LOWER(f.file_name) LIKE '%.step' OR LOWER(f.file_name) LIKE '%.stp' OR LOWER(f.file_name) LIKE '%.iges' OR LOWER(f.file_name) LIKE '%.igs' OR LOWER(f.file_name) LIKE '%.stl' OR LOWER(f.file_name) LIKE '%.catpart' OR LOWER(f.file_name) LIKE '%.catproduct' OR LOWER(f.file_name) LIKE '%.prt' OR LOWER(f.file_name) LIKE '%.asm' OR LOWER(f.file_name) LIKE '%.sldprt' OR LOWER(f.file_name) LIKE '%.sldasm')) "
+            + "            OR (f.oid IS NULL AND sf.oid IS NOT NULL AND (LOWER(sf.file_name) LIKE '%.step' OR LOWER(sf.file_name) LIKE '%.stp' OR LOWER(sf.file_name) LIKE '%.iges' OR LOWER(sf.file_name) LIKE '%.igs' OR LOWER(sf.file_name) LIKE '%.stl' OR LOWER(sf.file_name) LIKE '%.catpart' OR LOWER(sf.file_name) LIKE '%.catproduct' OR LOWER(sf.file_name) LIKE '%.prt' OR LOWER(sf.file_name) LIKE '%.asm' OR LOWER(sf.file_name) LIKE '%.sldprt' OR LOWER(sf.file_name) LIKE '%.sldasm')) ) "
+            // 容器口径：当前容器及其下属层级（子系列 / 型号），不含父系列。
+            + "  AND ed.tenant_oid = #{tenantOid} "
+            + "  AND ed.container_oid IN (SELECT oid FROM container_scope) "
             + "ORDER BY ed.number NULLS LAST, f.file_name")
-    List<ContainerCadModelVO> selectModelsByContainer(@Param("containerOid") String containerOid);
+    List<ContainerCadModelVO> selectModelsByContainer(@Param("containerOid") String containerOid,
+                                                      @Param("tenantOid") String tenantOid);
 
     /**
      * 零件版本 → 关联工程数据上的数模 + 最近一次转换状态（单个零件版本的「轻量化」页签）。
@@ -223,9 +236,12 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
             + "ei.oid AS \"iterationOid\", ei.display_version AS \"iterationVersion\", "
             + "ei.status AS \"iterationStatus\", "
             + "ei.checked_out AS \"checkedOut\", ei.checked_out_by AS \"checkedOutBy\", "
+            + "ei.checked_out_at AS \"checkedOutAt\", "
             + "ei.checked_out_comment AS \"checkedOutComment\", "
             + "ei.cad_name AS \"cadName\", ei.cad_type AS \"cadType\", ei.cad_tool AS \"cadTool\", "
-            + "f.oid AS \"sourceCkfileOid\", f.file_name AS \"fileName\", f.file_size AS \"fileSize\", "
+            + "f.oid AS \"sourceCkfileOid\", COALESCE(f.file_name, sf.file_name) AS \"fileName\", "
+            + "COALESCE(f.file_size, sf.file_size) AS \"fileSize\", "
+            + "sf.oid AS \"stepCkfileOid\", sf.file_name AS \"stepFileName\", "
             + "cv.oid AS \"cadVisOid\", cv.status AS \"status\", cv.progress AS \"progress\", "
             + "cv.stage AS \"stage\", cv.error_message AS \"errorMessage\", "
             + "cv.glb_ckfile_oid AS \"glbCkfileOid\", cv.structure_ckfile_oid AS \"structureCkfileOid\", "
@@ -238,7 +254,8 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
             + "JOIN ck_eng_document_iteration ei ON ei.master_oid = ed.oid AND ei.delete_mark = FALSE "
             + " AND ((l.eng_doc_iteration_oid IS NOT NULL AND ei.oid = l.eng_doc_iteration_oid) "
             + "   OR (l.eng_doc_iteration_oid IS NULL AND ei.latest = TRUE)) "
-            + "JOIN ck_file f ON f.oid = ei.ckfile_oid "
+            + "LEFT JOIN ck_file f ON f.oid = ei.ckfile_oid "
+            + "LEFT JOIN ck_file sf ON sf.oid = ei.step_ckfile_oid "
             + "LEFT JOIN LATERAL ("
             + "  SELECT c.oid, c.status, c.progress, c.stage, c.error_message, c.glb_ckfile_oid, "
             + "         c.structure_ckfile_oid, c.thumbnail_ckfile_oid, c.lod_ckfile_oid, "
@@ -251,12 +268,8 @@ public interface PostgreSqlCadVisualizationMapper extends CadVisualizationMapper
             + "  ORDER BY (c.eng_doc_iteration_oid = ei.oid) DESC, c.created_at DESC LIMIT 1"
             + ") cv ON TRUE "
             + "WHERE pi.master_oid = (SELECT master_oid FROM ck_part_iteration WHERE oid = #{partIterationOid}) "
-            + "  AND (LOWER(f.file_name) LIKE '%.step' OR LOWER(f.file_name) LIKE '%.stp' "
-            + "    OR LOWER(f.file_name) LIKE '%.iges' OR LOWER(f.file_name) LIKE '%.igs' "
-            + "    OR LOWER(f.file_name) LIKE '%.stl' "
-            + "    OR LOWER(f.file_name) LIKE '%.catpart' OR LOWER(f.file_name) LIKE '%.catproduct' "
-            + "    OR LOWER(f.file_name) LIKE '%.prt' OR LOWER(f.file_name) LIKE '%.asm' "
-            + "    OR LOWER(f.file_name) LIKE '%.sldprt' OR LOWER(f.file_name) LIKE '%.sldasm') "
+            + "  AND ( (f.oid IS NOT NULL AND (LOWER(f.file_name) LIKE '%.step' OR LOWER(f.file_name) LIKE '%.stp' OR LOWER(f.file_name) LIKE '%.iges' OR LOWER(f.file_name) LIKE '%.igs' OR LOWER(f.file_name) LIKE '%.stl' OR LOWER(f.file_name) LIKE '%.catpart' OR LOWER(f.file_name) LIKE '%.catproduct' OR LOWER(f.file_name) LIKE '%.prt' OR LOWER(f.file_name) LIKE '%.asm' OR LOWER(f.file_name) LIKE '%.sldprt' OR LOWER(f.file_name) LIKE '%.sldasm')) "
+            + "            OR (f.oid IS NULL AND sf.oid IS NOT NULL AND (LOWER(sf.file_name) LIKE '%.step' OR LOWER(sf.file_name) LIKE '%.stp' OR LOWER(sf.file_name) LIKE '%.iges' OR LOWER(sf.file_name) LIKE '%.igs' OR LOWER(sf.file_name) LIKE '%.stl' OR LOWER(sf.file_name) LIKE '%.catpart' OR LOWER(sf.file_name) LIKE '%.catproduct' OR LOWER(sf.file_name) LIKE '%.prt' OR LOWER(sf.file_name) LIKE '%.asm' OR LOWER(sf.file_name) LIKE '%.sldprt' OR LOWER(sf.file_name) LIKE '%.sldasm')) ) "
             + "ORDER BY (l.part_iteration_oid = #{partIterationOid}) DESC, l.sort_order ASC, l.created_at DESC "
             + "LIMIT 1")
     ContainerCadModelVO selectModelByPartIteration(@Param("partIterationOid") String partIterationOid);

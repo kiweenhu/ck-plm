@@ -37,6 +37,25 @@ public class CKFileServiceImpl implements CKFileService {
     }
 
     @Override
+    public java.util.Map<String, String> findDigests(java.util.List<String> oids) {
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        if (oids == null || oids.isEmpty()) return result;
+        java.util.List<String> valid = new java.util.ArrayList<>();
+        for (String o : oids) if (o != null && !o.isEmpty()) valid.add(o);
+        if (valid.isEmpty()) return result;
+        // 分段查询，避免 IN 参数过多（PostgreSQL 上限约 65535，这里按 500 分批）
+        for (int from = 0; from < valid.size(); from += 500) {
+            java.util.List<String> batch = valid.subList(from, Math.min(from + 500, valid.size()));
+            for (java.util.Map<String, Object> row : ckFileMapper.selectDigestsByOids(batch)) {
+                Object oid = row.get("oid");
+                Object digest = row.get("digest");
+                if (oid != null) result.put(String.valueOf(oid), digest == null ? null : String.valueOf(digest));
+            }
+        }
+        return result;
+    }
+
+    @Override
     @Transactional
     public boolean delete(String oid) {
         if (oid == null) return false;

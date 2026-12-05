@@ -27,16 +27,16 @@ public interface PostgreSqlEngineeringDocumentIterationMapper extends Engineerin
 
     @Override
     @Insert("INSERT INTO ck_eng_document_iteration (oid, master_oid, revision, iteration, display_version, " +
-            "checked_out, checked_out_by, checked_out_comment, latest, derived_from_oid, derived_at, " +
+            "checked_out, checked_out_by, checked_out_comment, checked_out_at, latest, derived_from_oid, derived_at, " +
             "status, lifecycle_template_iteration_oid, version_sort, branch_id, delete_mark, " +
-            "ckfile_oid, cad_name, cad_type, cad_tool, sheet_size, scale, sheet_number, sheet_count, " +
+            "ckfile_oid, step_ckfile_oid, cad_name, cad_type, cad_tool, sheet_size, scale, sheet_number, sheet_count, " +
             "projection, author, material, weight, tenant_oid, " +
             "creator, created_at, updater, updated_at) " +
             "VALUES (#{oid}, #{masterOid}, #{revision}, #{iteration}, #{displayVersion}, " +
-            "#{checkedOut}, #{checkedOutBy}, #{checkedOutComment}, #{latest}, #{derivedFromOid}, #{derivedAt}, " +
+            "#{checkedOut}, #{checkedOutBy}, #{checkedOutComment}, #{checkedOutAt}, #{latest}, #{derivedFromOid}, #{derivedAt}, " +
             "#{status, typeHandler=cn.ck.plm.base.typehandler.LifecycleStatusTypeHandler}, " +
             "#{lifecycleTemplateIterationOid}, #{versionSort}, #{branchId}, #{deleteMark}, " +
-            "#{ckfileOid}, #{cadName}, #{cadType}, #{cadTool}, #{sheetSize}, #{scale}, #{sheetNumber}, #{sheetCount}, " +
+            "#{ckfileOid}, #{stepCkfileOid}, #{cadName}, #{cadType}, #{cadTool}, #{sheetSize}, #{scale}, #{sheetNumber}, #{sheetCount}, " +
             "#{projection}, #{author}, #{material}, #{weight}, #{tenantOid}, " +
             "#{creator}, #{createdAt}, #{updater}, #{updatedAt})")
     int insert(EngineeringDocumentIteration iteration);
@@ -45,12 +45,13 @@ public interface PostgreSqlEngineeringDocumentIterationMapper extends Engineerin
     @Update("UPDATE ck_eng_document_iteration SET revision = #{revision}, iteration = #{iteration}, " +
             "display_version = #{displayVersion}, " +
             "checked_out = #{checkedOut}, checked_out_by = #{checkedOutBy}, " +
-            "checked_out_comment = #{checkedOutComment}, latest = #{latest}, " +
+            "checked_out_comment = #{checkedOutComment}, checked_out_at = #{checkedOutAt}, latest = #{latest}, " +
             "derived_from_oid = #{derivedFromOid}, derived_at = #{derivedAt}, " +
             "status = #{status, typeHandler=cn.ck.plm.base.typehandler.LifecycleStatusTypeHandler}, " +
             "lifecycle_template_iteration_oid = #{lifecycleTemplateIterationOid}, " +
             "version_sort = #{versionSort}, branch_id = #{branchId}, delete_mark = #{deleteMark}, " +
-            "ckfile_oid = #{ckfileOid}, cad_name = #{cadName}, cad_type = #{cadType}, cad_tool = #{cadTool}, " +
+            "ckfile_oid = #{ckfileOid}, step_ckfile_oid = #{stepCkfileOid}, " +
+            "cad_name = #{cadName}, cad_type = #{cadType}, cad_tool = #{cadTool}, " +
             "sheet_size = #{sheetSize}, scale = #{scale}, sheet_number = #{sheetNumber}, sheet_count = #{sheetCount}, " +
             "projection = #{projection}, author = #{author}, material = #{material}, weight = #{weight}, " +
             "updater = #{updater}, updated_at = #{updatedAt} " +
@@ -64,9 +65,9 @@ public interface PostgreSqlEngineeringDocumentIterationMapper extends Engineerin
     // ==================== 查询映射 ====================
 
     String SELECT_COLUMNS = "SELECT oid, master_oid, revision, iteration, display_version, " +
-            "checked_out, checked_out_by, checked_out_comment, latest, derived_from_oid, derived_at, " +
+            "checked_out, checked_out_by, checked_out_comment, checked_out_at, latest, derived_from_oid, derived_at, " +
             "status, lifecycle_template_iteration_oid, version_sort, branch_id, delete_mark, " +
-            "ckfile_oid, cad_name, cad_type, cad_tool, sheet_size, scale, sheet_number, sheet_count, " +
+            "ckfile_oid, step_ckfile_oid, cad_name, cad_type, cad_tool, sheet_size, scale, sheet_number, sheet_count, " +
             "projection, author, material, weight, tenant_oid, " +
             "creator, created_at, updater, updated_at FROM ck_eng_document_iteration ";
 
@@ -80,6 +81,7 @@ public interface PostgreSqlEngineeringDocumentIterationMapper extends Engineerin
             @Result(property = "checkedOut",                     column = "checked_out"),
             @Result(property = "checkedOutBy",                   column = "checked_out_by"),
             @Result(property = "checkedOutComment",              column = "checked_out_comment"),
+            @Result(property = "checkedOutAt",                   column = "checked_out_at"),
             @Result(property = "latest",                         column = "latest"),
             @Result(property = "derivedFromOid",                 column = "derived_from_oid"),
             @Result(property = "derivedAt",                      column = "derived_at"),
@@ -89,6 +91,7 @@ public interface PostgreSqlEngineeringDocumentIterationMapper extends Engineerin
             @Result(property = "branchId",                       column = "branch_id"),
             @Result(property = "deleteMark",                     column = "delete_mark"),
             @Result(property = "ckfileOid",                      column = "ckfile_oid"),
+            @Result(property = "stepCkfileOid",                  column = "step_ckfile_oid"),
             @Result(property = "cadName",                        column = "cad_name"),
             @Result(property = "cadType",                        column = "cad_type"),
             @Result(property = "cadTool",                        column = "cad_tool"),

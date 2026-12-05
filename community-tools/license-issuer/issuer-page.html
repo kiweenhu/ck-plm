@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CK-PLM License 签发器（社区内部）</title>
+<style>
+  body { margin:0; background:#f5f7fa; color:#262626; font:14px/1.6 -apple-system,"Microsoft YaHei",sans-serif; }
+  .box { max-width:780px; margin:32px auto; background:#fff; border-radius:8px; padding:24px;
+         box-shadow:0 2px 12px rgba(0,0,0,.08); }
+  h1 { margin:0 0 4px; font-size:20px; }
+  .sub { color:#8c8c8c; font-size:13px; margin-bottom:20px; }
+  .warn { background:#fff7e6; border:1px solid #ffd591; border-radius:4px; padding:10px 12px;
+          font-size:13px; margin-bottom:20px; }
+  label { display:block; margin:12px 0 4px; font-weight:500; }
+  input, textarea { width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #d9d9d9;
+                    border-radius:4px; font:14px/1.5 inherit; }
+  .row { display:flex; gap:12px; }
+  .row > div { flex:1; }
+  button { margin-top:18px; padding:9px 20px; border:0; border-radius:4px; background:#1677ff;
+           color:#fff; font-size:14px; cursor:pointer; }
+  button:disabled { background:#bfbfbf; cursor:not-allowed; }
+  .result { margin-top:24px; border-top:1px solid #f0f0f0; padding-top:16px; display:none; }
+  .meta { color:#595959; font-size:13px; margin-bottom:10px; }
+  .key { font-family:Consolas,Monaco,monospace; font-size:12px; }
+  .actions { display:flex; gap:10px; align-items:center; margin-top:10px; }
+  .actions button { margin:0; background:#f5f5f5; color:#262626; }
+  .err { color:#cf1322; margin-top:12px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>CK-PLM License 签发器</h1>
+  <div class="sub">社区内部工具 · 私钥仅在本机 · 不随平台交付</div>
+  <div class="warn">签发的 Key 交给对应租户管理员，在平台「企业组织 → 授权信息」导入。平台只有公钥，无法自行签发。</div>
+  <form id="f">
+    <label>租户标识 tenantId</label>
+    <input name="tenantId" placeholder="如 CKAI-TECH" required>
+    <div class="row">
+      <div><label>产品码</label><input name="productCode" value="CREO_INTEGRATION" required></div>
+      <div><label>席位数</label><input name="seatCount" type="number" min="1" value="10" required></div>
+    </div>
+    <div class="row">
+      <div><label>生效日期</label><input name="validFrom" type="date"></div>
+      <div><label>到期日期</label><input name="validUntil" type="date"></div>
+    </div>
+    <label>备注</label>
+    <textarea name="note" rows="2" placeholder="可选"></textarea>
+    <button type="submit" id="btn">签发 License Key</button>
+  </form>
+  <div class="err" id="err"></div>
+  <div class="result" id="result">
+    <div class="meta" id="meta"></div>
+    <textarea class="key" id="key" rows="5" readonly></textarea>
+    <div class="actions">
+      <button type="button" id="copy">复制 Key</button>
+      <button type="button" id="download">下载 .lic 文件</button>
+    </div>
+  </div>
+</div>
+<script>
+  const f = document.getElementById('f'), btn = document.getElementById('btn');
+  const err = document.getElementById('err'), result = document.getElementById('result');
+  let issued = null;
+  f.onsubmit = async (e) => {
+    e.preventDefault(); err.textContent = ''; result.style.display = 'none';
+    btn.disabled = true; btn.textContent = '签发中...';
+    try {
+      const res = await fetch('/api/issue', {method:'POST', body:new URLSearchParams(new FormData(f))});
+      const data = await res.json();
+      if (data.code !== 200) { err.textContent = data.message || '签发失败'; return; }
+      issued = data.data;
+      document.getElementById('meta').textContent =
+        issued.tenantId + ' · ' + issued.productCode + ' · ' + issued.seatCount + ' 席位';
+      document.getElementById('key').value = issued.licenseKey;
+      result.style.display = 'block';
+    } catch (ex) { err.textContent = '请求失败: ' + ex.message; }
+    finally { btn.disabled = false; btn.textContent = '签发 License Key'; }
+  };
+  document.getElementById('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(document.getElementById('key').value); }
+    catch (ex) { err.textContent = '浏览器不允许自动复制，请手动选中复制'; }
+  };
+  document.getElementById('download').onclick = () => {
+    const blob = new Blob([issued.licenseKey + '\n'], {type:'text/plain;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ckplm-license-' + issued.tenantId + '-' + issued.productCode + '.lic';
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+</script>
+</body>
+</html>

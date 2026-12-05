@@ -15,12 +15,15 @@ import cn.ck.plm.document.entity.EngineeringDocumentIteration;
 import cn.ck.plm.document.mapper.EngDocPartLinkMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentIterationMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
+import cn.ck.plm.part.entity.PartIteration;
+import cn.ck.plm.part.mapper.PartIterationMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,13 +35,16 @@ public class EngDocPartLinkServiceImpl implements EngDocPartLinkService {
     private final EngDocPartLinkMapper linkMapper;
     private final EngineeringDocumentIterationMapper engIterationMapper;
     private final EngineeringDocumentMapper engDocumentMapper;
+    private final PartIterationMapper partIterationMapper;
 
     public EngDocPartLinkServiceImpl(EngDocPartLinkMapper linkMapper,
                                      EngineeringDocumentIterationMapper engIterationMapper,
-                                     EngineeringDocumentMapper engDocumentMapper) {
+                                     EngineeringDocumentMapper engDocumentMapper,
+                                     PartIterationMapper partIterationMapper) {
         this.linkMapper = linkMapper;
         this.engIterationMapper = engIterationMapper;
         this.engDocumentMapper = engDocumentMapper;
+        this.partIterationMapper = partIterationMapper;
     }
 
     // ==================== 查询 ====================
@@ -46,6 +52,19 @@ public class EngDocPartLinkServiceImpl implements EngDocPartLinkService {
     @Override
     public List<EngDocPartLink> findByPartIteration(String partIterationOid) {
         return linkMapper.selectByPartIterationOid(partIterationOid);
+    }
+
+    @Override
+    public List<EngDocPartLink> findByPartIterationWithSiblings(String partIterationOid) {
+        if (partIterationOid == null || partIterationOid.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
+        // 先由迭代反查主对象；查不到（脏 oid / 已删）就退回精确查，不放大范围
+        PartIteration iteration = partIterationMapper.selectByOid(partIterationOid);
+        if (iteration == null || iteration.getMasterOid() == null) {
+            return linkMapper.selectByPartIterationOid(partIterationOid);
+        }
+        return linkMapper.selectByPartMasterOid(partIterationOid, iteration.getMasterOid());
     }
 
     @Override
@@ -214,8 +233,13 @@ public class EngDocPartLinkServiceImpl implements EngDocPartLinkService {
     private void resolveEngDocIteration(EngDocPartLink link) {
         String iterOid = link.getEngDocIterationOid();
         EngineeringDocumentIteration iteration = (iterOid == null || iterOid.trim().isEmpty())
-                ? engIterationMapper.selectLatestByMasterOid(link.getEngDocumentOid())
+                ? null
                 : engIterationMapper.selectByOid(iterOid.trim());
+        // 传入的迭代 oid 可能已失效（例如检入时未修改的零件取消检出，丢弃了检出副本），
+        // 回退到主对象当前最新版本，避免整批检入因一个失效 oid 回滚
+        if (iteration == null) {
+            iteration = engIterationMapper.selectLatestByMasterOid(link.getEngDocumentOid());
+        }
         if (iteration == null || iteration.getOid() == null) {
             throw new IllegalArgumentException("工程数据没有可用迭代，无法建立 iteration ↔ iteration 关系: "
                     + link.getEngDocumentOid());

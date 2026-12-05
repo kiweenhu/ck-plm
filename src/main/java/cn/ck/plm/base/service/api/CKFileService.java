@@ -18,6 +18,9 @@ public interface CKFileService {
     /** 根据 oid 查询 */
     CKFile findByOid(String oid);
 
+    /** 批量查询指纹：{ oid: digest } */
+    java.util.Map<String, String> findDigests(java.util.List<String> oids);
+
     /** 删除文件记录 */
     boolean delete(String oid);
 }

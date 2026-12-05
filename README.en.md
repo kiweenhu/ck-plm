@@ -13,9 +13,9 @@
 
 CK-PLM is an open-source Product Lifecycle Management platform initiated and open-sourced by **Shenzhen Chengkai Technology Co., Ltd.** It is built from scratch based on over a decade of Windchill implementation experience and architectural understanding. Designed for discrete manufacturing, it provides core PLM capabilities including version control, BOM management, lifecycle management, soft type extension, classification system, engineering documents, workflow engine, and resource libraries.
 
-> ✅ **Project Status**: v0.3.6 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
+> ✅ **Project Status**: v0.4.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
 >
-> Latest release: [v0.3.6](CHANGELOG.md) (2026-11-21) — ECAD electronic design integration: Cadence OrCAD schematics brought under PLM version control, plus drawing conversion (CK-DrawingForge) and generic part upgrade capabilities.
+> Latest release: [v0.4.0](CHANGELOG.md) (2026-12-01) — Tool integration and product model experience improvements: new tool-integration configuration page, unified CAD detail entry and structure-review linkage, aligned list/header conventions.
 
 > 🌐 **Live Demo**: <http://plm.ckai-tech.group/>
 >
@@ -60,7 +60,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 | 🔗 Document-Part Linkage | PartDocLink builds evidence chains for part technical data (drawings, specs, test reports) |
 | 🔁 Alternate Parts | PartAlternateLink replacement modeling, supporting localization substitution, discontinued part replacement, temporary alternate approval |
 | 🧮 BOM Management | Usage links (BomLinks), multi-view BOM, **version diff comparison** (BomDiff), snapshots (BomSnapshot), rolled-up cost calculation and reports |
-| ⚡ ECAD Support | Electronic component semantics, package symbols (PackageSymbol) and package library management, CAD tool integration selection |
+| ⚡ ECAD Support | Electronic component semantics, package symbols (PackageSymbol) and package library management; **Cadence OrCAD schematics (.DSN) under version control and unified checkout**, schematic BOM sync |
 | 🗃️ Universal Resource Library | ResourceLibrary / ResourceContainer layered containers; resource classification; file and media multi-storage backends |
 | 🔎 Global Search | Unified search entry across business objects |
 | 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization/user/role system; token authentication; notification center with configurable channels |
@@ -75,6 +75,9 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 | 🏭 MPN Manufacturer Management | Manufacturer / Supplier + AML (Approved Manufacturer List) / AVL (Approved Vendor List) |
 | 🔄 Version Revision | Unified revision entry for parts / documents / engineering documents, auto-deriving new version iterations |
 | 📦 Industry Pack Framework | industry-packs system; platform-base open-source with the repo; automotive APQP / electronics core / military GJB / smart hardware IPD / traditional stage-gate multi-industry delivery packs |
+| 🧰 Tool Integration Config | Business Config → Tool Integration: mechanical (3D/2D), hardware (schematic/PCBA), semiconductor groups; Creo 5.0 / OrCAD 17.x supported now, configurable CAD attribute → Part attribute mapping |
+| 🌳 Engineering Document Structure Tree | Visual structure tree over member / reference / dependency links; structure review automatically pulls descendant parts and sub-assemblies into the review batch |
+| 🔑 License Management | Tenant license issuance, inspection and status management; ships with the LicenseIssuer tool (private key is never committed) |
 
 ## Tech Stack
 

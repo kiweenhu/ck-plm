@@ -689,10 +689,19 @@
               <a-col :span="8">
                 <a-card title="三维模型" size="small">
                   <template v-if="cadPrimaryLink.THREE_D">
+                    <div class="cad-thumb">
+                      <img
+                        v-if="cadPrimaryLink.THREE_D.thumbnailCkfileOid"
+                        :src="ckFileStreamUrl(cadPrimaryLink.THREE_D.thumbnailCkfileOid)"
+                        alt="三维模型缩略图"
+                      />
+                      <span v-else class="cad-thumb-empty">暂无缩略图</span>
+                    </div>
                     <div class="cad-link-row">
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.THREE_D.engDocNumber || cadPrimaryLink.THREE_D.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.THREE_D.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.THREE_D.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.THREE_D)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.THREE_D.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.THREE_D.engDocName || '-' }}</span>
@@ -713,6 +722,7 @@
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.TWO_D.engDocNumber || cadPrimaryLink.TWO_D.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.TWO_D.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.TWO_D.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.TWO_D)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.TWO_D.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.TWO_D.engDocName || '-' }}</span>
@@ -733,6 +743,7 @@
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.DRAWING.engDocNumber || cadPrimaryLink.DRAWING.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.DRAWING.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.DRAWING.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.DRAWING)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.DRAWING.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.DRAWING.engDocName || '-' }}</span>
@@ -757,6 +768,7 @@
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.SYMBOL.engDocNumber || cadPrimaryLink.SYMBOL.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.SYMBOL.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.SYMBOL.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.SYMBOL)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.SYMBOL.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.SYMBOL.engDocName || '-' }}</span>
@@ -777,6 +789,7 @@
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.FOOTPRINT.engDocNumber || cadPrimaryLink.FOOTPRINT.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.FOOTPRINT.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.FOOTPRINT.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.FOOTPRINT)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.FOOTPRINT.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.FOOTPRINT.engDocName || '-' }}</span>
@@ -797,6 +810,7 @@
                       <div class="cad-link-line">
                         <span class="cad-link-number">{{ cadPrimaryLink.DATASHEET.engDocNumber || cadPrimaryLink.DATASHEET.engDocumentOid }}</span>
                         <a-tag v-if="cadPrimaryLink.DATASHEET.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.DATASHEET.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.DATASHEET)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.DATASHEET.partVersion || '旧版本' }}</a-tag>
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.DATASHEET.engDocName || '-' }}</span>
@@ -2742,12 +2756,12 @@ const clsIbaEntries = computed(() => {
 /**
  * 是否为结构件（通用机械件）。
  *
- * 内置 PART 就是默认的结构件类型，不能只认 STRUCT*，否则 PART 在 CAD 描述页签下
- * 四个类型判断全不命中，整块卡片区域会渲染成空白。
+ * 内置 PART 就是默认的结构件类型，标准件 STD_PART / 通用件 GEN_PART 也是机械件；
+ * 不能只认 STRUCT*，否则这些类型在 CAD 描述页签下四个类型判断全不命中，卡片区域会渲染成空白。
  */
 const isStructural = computed(() => {
   const c = (part.value?.typeDefinitionCode || '').toUpperCase()
-  return c.includes('STRUCT') || c === 'PART'
+  return c.includes('STRUCT') || c === 'PART' || c === 'STD_PART' || c === 'GEN_PART'
 })
 
 /** 是否为电子元器件 */
@@ -4944,6 +4958,7 @@ const engDocLinkColumns = [
 ]
 
 const engDocLinks = ref([])
+const cadEngDocLinks = ref([])
 const engDocLoading = ref(false)
 const engDocSelectedKeys = ref([])
 
@@ -4961,10 +4976,10 @@ function hasBuildRule(record) {
 async function loadEngDocLinks() {
   if (!oid.value) return
   engDocLoading.value = true
+  const params = currentIterationOid.value
+    ? { partIterationOid: currentIterationOid.value }
+    : { partOid: oid.value }
   try {
-    const params = currentIterationOid.value
-      ? { partIterationOid: currentIterationOid.value }
-      : { partOid: oid.value }
     const res = await getEngDocPartLinks(params)
     engDocLinks.value = pickList(res)
   } catch {
@@ -4972,6 +4987,34 @@ async function loadEngDocLinks() {
   } finally {
     engDocLoading.value = false
   }
+  loadCadLinks(params)
+}
+
+/**
+ * CAD 描述页签用的关联：**连同一零件的其它迭代一起查**。
+ *
+ * 为什么不能复用 engDocLinks：关联写在零件迭代上，而检出会新建迭代但不复制关联
+ * （后端 PostgreSqlCadVisualizationMapper 的同一处说明），所以部件一升版，
+ * 严格按当前迭代查就只剩空——"刚关联的三维模型不见了"。
+ * 这里单独查一份：当前迭代自己的排最前，沿用自兄弟迭代的由模板标注版本号。
+ */
+async function loadCadLinks(baseParams) {
+  if (!baseParams?.partIterationOid) {
+    cadEngDocLinks.value = engDocLinks.value
+    return
+  }
+  try {
+    const res = await getEngDocPartLinks({ ...baseParams, includeOtherIterations: true })
+    cadEngDocLinks.value = pickList(res)
+  } catch {
+    cadEngDocLinks.value = engDocLinks.value
+  }
+}
+
+/** 该关联是否沿用自零件的其它迭代（用于 CAD 卡片上的「沿用 A.1」提示） */
+function isInheritedLink(link) {
+  if (!link?.partIterationOid || !currentIterationOid.value) return false
+  return link.partIterationOid !== currentIterationOid.value
 }
 
 /**
@@ -4983,7 +5026,7 @@ const cadLinksByType = computed(() => {
     THREE_D: [], TWO_D: [], DRAWING: [],
     SYMBOL: [], FOOTPRINT: [], DATASHEET: [], ENG_DOCUMENT: [],
   }
-  for (const link of engDocLinks.value || []) {
+  for (const link of cadEngDocLinks.value || []) {
     const t = String(link?.linkType || 'ENG_DOCUMENT').toUpperCase()
     if (groups[t]) groups[t].push(link)
   }
@@ -6261,6 +6304,26 @@ onMounted(async () => {
 }
 .cad-grid {
   padding: 4px 0;
+}
+.cad-thumb {
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+  background: #fafafa;
+  overflow: hidden;
+}
+.cad-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cad-thumb-empty {
+  color: #bfbfbf;
+  font-size: 12px;
 }
 .cad-link-row {
   padding: 4px 0 6px;
