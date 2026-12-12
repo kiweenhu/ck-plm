@@ -13,9 +13,9 @@
 
 CK-PLM is an open-source Product Lifecycle Management platform initiated and open-sourced by **Shenzhen Chengkai Technology Co., Ltd.** It is built from scratch based on over a decade of Windchill implementation experience and architectural understanding. Designed for discrete manufacturing, it provides core PLM capabilities including version control, BOM management, lifecycle management, soft type extension, classification system, engineering documents, workflow engine, and resource libraries.
 
-> ✅ **Project Status**: v0.4.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
+> ✅ **Project Status**: v0.5.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
 >
-> Latest release: [v0.4.0](CHANGELOG.md) (2026-12-01) — Tool integration and product model experience improvements: new tool-integration configuration page, unified CAD detail entry and structure-review linkage, aligned list/header conventions.
+> Latest release: [v0.5.0](CHANGELOG.md) (2026-12-12) — ECAD schematics integrated into the platform object system: schematics now carry engineering-document identity, checkout auto-syncs PCBA assemblies, and schematics can be browsed online page by page.
 
 > 🌐 **Live Demo**: <http://plm.ckai-tech.group/>
 >
@@ -60,7 +60,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 | 🔗 Document-Part Linkage | PartDocLink builds evidence chains for part technical data (drawings, specs, test reports) |
 | 🔁 Alternate Parts | PartAlternateLink replacement modeling, supporting localization substitution, discontinued part replacement, temporary alternate approval |
 | 🧮 BOM Management | Usage links (BomLinks), multi-view BOM, **version diff comparison** (BomDiff), snapshots (BomSnapshot), rolled-up cost calculation and reports |
-| ⚡ ECAD Support | Electronic component semantics, package symbols (PackageSymbol) and package library management; **Cadence OrCAD schematics (.DSN) under version control and unified checkout**, schematic BOM sync |
+| ⚡ ECAD Support | Electronic component semantics, package symbols (PackageSymbol) and package library management; **Cadence OrCAD schematics (.DSN) under version control, unified checkout and engineering-document identity** (bindable to deliverables and change objects); checkout auto-syncs **PCBA assemblies** (same-name PCBA + BOM + auto-created components); **online page-by-page schematic viewing** |
 | 🗃️ Universal Resource Library | ResourceLibrary / ResourceContainer layered containers; resource classification; file and media multi-storage backends |
 | 🔎 Global Search | Unified search entry across business objects |
 | 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization/user/role system; token authentication; notification center with configurable channels |
