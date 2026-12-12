@@ -346,6 +346,13 @@
                     <span v-if="record.isRoot" style="color:#bfbfbf">-</span>
                     <span v-else>{{ bomRowValue(record, 'unitCost') ?? '-' }}</span>
                   </template>
+                  <template v-else-if="column.key === 'reference'">
+                    <span v-if="record.isRoot" style="color:#bfbfbf">-</span>
+                    <a-tooltip v-else-if="bomRowValue(record, 'reference')" :title="bomRowValue(record, 'reference')">
+                      <code style="font-size:12px;background:#f5f5f5;padding:1px 6px;border-radius:3px;color:#595959">{{ bomRowValue(record, 'reference') }}</code>
+                    </a-tooltip>
+                    <span v-else>-</span>
+                  </template>
                 </template>
               </a-table>
             </div>
@@ -376,6 +383,12 @@
                     <template #bodyCell="{ column, record }">
                       <template v-if="column.key === 'childNumber'">
                         <code style="font-size:12px;background:#f5f5f5;padding:1px 6px;border-radius:3px;color:#595959">{{ record.childNumber || '-' }}</code>
+                      </template>
+                      <template v-else-if="column.key === 'reference'">
+                        <a-tooltip v-if="record.reference" :title="record.reference">
+                          <code style="font-size:12px;background:#f5f5f5;padding:1px 6px;border-radius:3px;color:#595959">{{ record.reference }}</code>
+                        </a-tooltip>
+                        <span v-else style="color:#bfbfbf">-</span>
                       </template>
                       <template v-else-if="column.key === 'lineNumber'">
                         <a-input-number v-model:value="record.lineNumber" size="small" :min="1" :precision="0" :controls="false" :disabled="!bomItemsEditable" style="width:100%" />
@@ -421,6 +434,7 @@
                       </a-descriptions-item>
                       <!-- 子件专属：BOM 行属性 -->
                       <template v-if="!bomSelectedRow.isRoot">
+                        <a-descriptions-item label="位号">{{ bomSelectedRow.reference || '-' }}</a-descriptions-item>
                         <a-descriptions-item label="数量">{{ bomSelectedRow.quantity ?? '-' }}</a-descriptions-item>
                         <a-descriptions-item label="单位">{{ bomSelectedRow.unit || '-' }}</a-descriptions-item>
                         <a-descriptions-item label="单位成本(RMB)">{{ bomSelectedRow.unitCost != null ? formatCost(bomSelectedRow.unitCost) : '-' }}</a-descriptions-item>
@@ -705,7 +719,6 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.THREE_D.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.THREE_D)">解除</a-button>
                       </div>
                     </div>
                     <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('THREE_D')">更换三维模型</a-button>
@@ -726,7 +739,6 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.TWO_D.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.TWO_D)">解除</a-button>
                       </div>
                     </div>
                     <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('TWO_D')">更换二维图纸</a-button>
@@ -747,7 +759,6 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.DRAWING.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.DRAWING)">解除</a-button>
                       </div>
                     </div>
                     <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('DRAWING')">更换工程图</a-button>
@@ -822,6 +833,52 @@
                   <a-empty v-else description="暂无 Datasheet" :image-style="{ height: '48px' }">
                     <a-button type="link" size="small" @click="onAddEngDocLink('DATASHEET')">关联 Datasheet</a-button>
                   </a-empty>
+                </a-card>
+              </a-col>
+            </a-row>
+          </div>
+          <!-- PCBA：原理图检入自动创建，原理图作为「说明关系」挂在 PCBA 上；布局图待 PCB 检入接入 -->
+          <div v-else-if="isPcba" class="cad-grid">
+            <a-row :gutter="16">
+              <a-col :span="12">
+                <a-card title="关联原理图" size="small">
+                  <template v-if="cadPrimaryLink.SCHEMATIC">
+                    <div class="cad-link-row">
+                      <div class="cad-link-line">
+                        <span class="cad-link-number">{{ cadPrimaryLink.SCHEMATIC.engDocNumber || cadPrimaryLink.SCHEMATIC.engDocumentOid }}</span>
+                        <a-tag v-if="cadPrimaryLink.SCHEMATIC.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.SCHEMATIC.engDocVersion }}</a-tag>
+                        <a-tag v-if="isInheritedLink(cadPrimaryLink.SCHEMATIC)" color="default" class="cad-link-version">沿用 {{ cadPrimaryLink.SCHEMATIC.partVersion || '旧版本' }}</a-tag>
+                        <a-tag color="default" class="cad-link-version">说明关系</a-tag>
+                      </div>
+                      <div class="cad-link-line cad-link-line--sub">
+                        <span class="cad-link-name">{{ cadPrimaryLink.SCHEMATIC.engDocName || '-' }}</span>
+                        <a-button
+                          v-if="cadPrimaryLink.SCHEMATIC.ecadSchematicOid"
+                          type="link"
+                          size="small"
+                          class="cad-link-add"
+                          @click="openSchematicView(cadPrimaryLink.SCHEMATIC)"
+                        >Design View</a-button>
+                      </div>
+                    </div>
+                  </template>
+                  <a-empty v-else description="暂无关联原理图（原理图检入后自动建立）" :image-style="{ height: '48px' }" />
+                </a-card>
+              </a-col>
+              <a-col :span="12">
+                <a-card title="PCBA 布局图" size="small">
+                  <template v-if="cadPrimaryLink.PCB_LAYOUT">
+                    <div class="cad-link-row">
+                      <div class="cad-link-line">
+                        <span class="cad-link-number">{{ cadPrimaryLink.PCB_LAYOUT.engDocNumber || cadPrimaryLink.PCB_LAYOUT.engDocumentOid }}</span>
+                        <a-tag v-if="cadPrimaryLink.PCB_LAYOUT.engDocVersion" color="blue" class="cad-link-version">{{ cadPrimaryLink.PCB_LAYOUT.engDocVersion }}</a-tag>
+                      </div>
+                      <div class="cad-link-line cad-link-line--sub">
+                        <span class="cad-link-name">{{ cadPrimaryLink.PCB_LAYOUT.engDocName || '-' }}</span>
+                      </div>
+                    </div>
+                  </template>
+                  <a-empty v-else description="暂无 PCBA 布局图" :image-style="{ height: '48px' }" />
                 </a-card>
               </a-col>
             </a-row>
@@ -1254,6 +1311,36 @@
         :maxlength="500"
         show-count
       />
+    </a-modal>
+
+    <!-- 检入 / 取消检出确认：先看清目标行，再决定要不要执行 -->
+    <a-modal
+      v-model:visible="actionConfirmVisible"
+      :title="actionConfirmType === 'checkin' ? '检入选中行' : '取消检出'"
+      :ok-text="actionConfirmType === 'checkin' ? '确认检入' : '确认取消检出'"
+      ok-type="primary"
+      cancel-text="取消"
+      :confirm-loading="checkoutSaving"
+      @ok="confirmPartAction"
+      @cancel="actionConfirmVisible = false"
+      width="480px"
+      centered
+    >
+      <div v-if="actionTarget" style="margin-bottom:12px">
+        <a-tag color="blue" size="small">{{ actionTarget.number || '-' }}</a-tag>
+        <span style="font-weight:500;margin-left:6px">{{ actionTarget.name || '-' }}</span>
+        <span style="color:#8c8c8c;margin-left:6px">· {{ actionTarget.version || '-' }}</span>
+      </div>
+      <a-descriptions :column="1" size="small" bordered>
+        <a-descriptions-item label="检出人">{{ actionTarget?.checkedOutBy || '-' }}</a-descriptions-item>
+      </a-descriptions>
+      <p style="margin:12px 0 0;font-size:12px;color:#8c8c8c">
+        {{
+          actionConfirmType === 'checkin'
+            ? '确认后，当前检出副本将保存为正式版本，并解除检出锁定。'
+            : '确认后，将丢弃检出后的修改，恢复到检出前的版本。'
+        }}
+      </p>
     </a-modal>
 
     <!-- 添加已有子件弹窗 -->
@@ -1994,6 +2081,11 @@ const checkoutComment = ref('')
 const checkoutTargetOid = ref(null)
 /** 检出目标的展示信息（编码/名称/版本），弹窗中展示，确保与实际检出对象一致 */
 const checkoutTarget = ref(null)
+/** 检入 / 取消检出确认弹窗：同样要带出选中行的信息，确认后才执行 */
+const actionConfirmVisible = ref(false)
+const actionConfirmType = ref('checkin') // 'checkin' | 'undo'
+const actionTargetOid = ref(null)
+const actionTarget = ref(null)
 
 // 历史版本
 const historyLoading = ref(false)
@@ -2441,6 +2533,8 @@ const historyColumns = [
 const bomColumns = [
   { title: '主题', key: 'subject' },
   { title: '数量', key: 'quantity', width: 80, align: 'center' },
+  // 位号默认显示：ECAD 原理图 BOM 的每个子件都靠它区分（同一物料多颗时位号串会很长）
+  { title: '位号', key: 'reference', width: 140 },
   { title: '行号', key: 'lineNumber', width: 70, align: 'center' },
   { title: '单位', key: 'unit', width: 80, align: 'center' },
   // 标明币种：这个字段是金额，光写"单位成本"会被当成与币种无关的比值
@@ -2450,6 +2544,8 @@ const bomColumns = [
 // 右侧「子件清单」可编辑表格列
 const bomItemsColumns = [
   { title: '编码', dataIndex: 'childNumber', key: 'childNumber', width: 140, ellipsis: true },
+  // 位号（reference）是 ECAD 原理图 BOM 同步的行级属性，普通 BOM 行为空
+  { title: '位号', dataIndex: 'reference', key: 'reference', width: 170, ellipsis: true },
   { title: '行号', dataIndex: 'lineNumber', key: 'lineNumber', width: 70, align: 'center' },
   { title: '数量', dataIndex: 'quantity', key: 'quantity', width: 90, align: 'center' },
   { title: '单位', dataIndex: 'unit', key: 'unit', width: 80, align: 'center' },
@@ -2771,13 +2867,20 @@ const isElectrical = computed(() => (part.value?.typeDefinitionCode || '').toUpp
 /** 是否为软件 */
 const isSoftware = computed(() => (part.value?.typeDefinitionCode || '').toUpperCase() === 'SOFTWARE')
 /**
+ * 是否为 PCBA（原理图检入自动生成的装配件）。
+ *
+ * <p>PCBA 没有三维模型，但它持有「关联原理图」——由 CAD 检入自动建立，以及将来的 PCB 布局图。
+ * 这类关系不归到电气件 / 结构件的卡片里，单列一组，避免 PCBA 详情完全没有 CAD 描述区。
+ */
+const isPcba = computed(() => (part.value?.typeDefinitionCode || '').toUpperCase() === 'PCBA')
+/**
  * 本类型有没有 CAD 描述卡片（三维模型 / 图符 / 电气图 / 架构图）。
  *
  * <p>没有就只渲染「工程数据」区块，不再给一句「该类型无需 CAD 描述」——
  * 那句话只由零件类型决定，跟工程数据有没有关联、跟业务配置里停用哪个对象类型都无关，
  * 摆在工程数据表上面只会自相矛盾。
  */
-const hasCadCards = computed(() => isStructural.value || isElectronic.value || isElectrical.value || isSoftware.value)
+const hasCadCards = computed(() => isStructural.value || isElectronic.value || isElectrical.value || isSoftware.value || isPcba.value)
 
 /** CAD 描述 Tab 标题：按对象类型动态化（电子元器件=符号.封装，电气件=电气图，软件=原理图） */
 const cadTabLabel = computed(() => {
@@ -2785,6 +2888,7 @@ const cadTabLabel = computed(() => {
   if (c === 'ELECTRONIC') return '符号.封装'
   if (c === 'ELECTRICAL') return '电气图'
   if (c === 'SOFTWARE') return '原理图'
+  if (c === 'PCBA') return '原理图'
   return 'CAD 描述'
 })
 
@@ -2937,10 +3041,12 @@ function onExpandLevelChange({ key }) {
   }
 }
 
-async function loadBom() {
+async function loadBom(preserveExpanded = false) {
   // 用当前查看的迭代（可能是历史版本 A.3）取 BOM，而不是恒定的最新迭代
   const iterOid = currentIterationOid.value
   if (!iterOid) { bomList.value = []; return }
+  const previousKeys = preserveExpanded ? [...bomExpandedKeys.value] : null
+  const previousList = preserveExpanded ? bomList.value : null
   bomLoading.value = true
   try {
     // 后端递归返回完整多层 BOM 树（含子件展示信息），无需前端 N+1 查询
@@ -2948,8 +3054,19 @@ async function loadBom() {
     const list = pickList(res)
     bomList.value = Array.isArray(list) ? list : []
     if (part.value?.oid) {
-      // 按设定的层级展开（根行始终展开；0 表示全部展开）
-      bomExpandedKeys.value = computeExpandKeys(`__root__${part.value.oid}`, bomList.value, expandLevel.value)
+      if (preserveExpanded && previousList?.length) {
+        // 检出/检入后重拉树，用户手工展开的节点要保持原样；
+        // 行 oid 可能因父件检出而整批更换，用 childPartOid 路径做新旧行映射。
+        const signatures = collectExpandSignatures(previousList, previousKeys)
+        bomExpandedKeys.value = expandKeysBySignatures(bomList.value, signatures)
+        const rootKey = `__root__${part.value.oid}`
+        if (previousKeys.includes(rootKey) && !bomExpandedKeys.value.includes(rootKey)) {
+          bomExpandedKeys.value.unshift(rootKey)
+        }
+      } else {
+        // 按设定的层级展开（根行始终展开；0 表示全部展开）
+        bomExpandedKeys.value = computeExpandKeys(`__root__${part.value.oid}`, bomList.value, expandLevel.value)
+      }
     }
   } catch { bomList.value = [] }
   finally { bomLoading.value = false }
@@ -2974,6 +3091,39 @@ function computeExpandKeys(rootKey, topNodes, level) {
     }
   }
   walk(topNodes, 1)
+  return keys
+}
+
+/**
+ * 展开状态的稳定标识：从根到该行的 childPartOid 路径。
+ * 父件检出会整批复制 BOM 行（行 oid 全换），但同一子件在结构里的位置不变，用路径才能跨刷新对上。
+ */
+function collectExpandSignatures(nodes, expandedKeys, parentPath = []) {
+  const signatures = []
+  for (const node of nodes || []) {
+    const path = [...parentPath, node.childPartOid || node.oid]
+    if (node.children?.length && expandedKeys.includes(node.oid)) {
+      signatures.push(path.join('/'))
+    }
+    if (node.children?.length) {
+      signatures.push(...collectExpandSignatures(node.children, expandedKeys, path))
+    }
+  }
+  return signatures
+}
+
+/** 按稳定标识在新树里找回对应的行 oid（a-table 的 expandedRowKeys 用的是行 oid） */
+function expandKeysBySignatures(nodes, signatures, parentPath = []) {
+  const keys = []
+  for (const node of nodes || []) {
+    const path = [...parentPath, node.childPartOid || node.oid]
+    if (node.children?.length && signatures.includes(path.join('/'))) {
+      keys.push(node.oid)
+    }
+    if (node.children?.length) {
+      keys.push(...expandKeysBySignatures(node.children, signatures, path))
+    }
+  }
   return keys
 }
 
@@ -3067,6 +3217,9 @@ function toBomItemsRows() {
     quantity: b.quantity,
     unit: b.unit,
     unitCost: b.unitCost,
+    // 位号 / 行来源只读展示，但必须随保存回传：后端 PUT 是整行覆盖，缺了就会被清空
+    reference: b.reference,
+    source: b.source,
     // 保留原始字段，保存时回传避免覆盖
     code: b.code,
     name: b.name,
@@ -3185,6 +3338,8 @@ async function saveBomItems() {
           unit: item.unit,
           lineNumber: item.lineNumber,
           unitCost: item.unitCost,
+          reference: item.reference,
+          source: item.source,
         })
         if (res?.code === 200) {
           // 后端回读的行必须与提交的值一致。不一致说明这次保存没落到库里
@@ -4458,25 +4613,30 @@ function onCancelSubstitute() {
   })
 }
 
+/** 弹窗展示实际目标的信息：选中子件行=该子件，否则=当前 Part（根件） */
+function describeBomTarget() {
+  const selected = bomSelectedRow.value
+  if (selected && !selected.isRoot) {
+    return {
+      number: selected.childNumber || '-',
+      name: selected.childName || '-',
+      version: selected.childVersion || '-',
+      checkedOutBy: selected.childCheckedOutBy || '',
+    }
+  }
+  return {
+    number: part.value?.number || '-',
+    name: part.value?.name || '-',
+    version: part.value?.displayVersion || '-',
+    checkedOutBy: part.value?.checkedOutBy || '',
+  }
+}
+
 /** 检出：打开检出注释弹窗 */
 function onCheckoutPart() {
   const targetOid = resolveBomTargetPartOid()
   if (!targetOid) return
-  const selected = bomSelectedRow.value
-  // 弹窗展示实际检出目标的信息：选中子件行=该子件，否则=当前 Part（根件）
-  if (selected && !selected.isRoot) {
-    checkoutTarget.value = {
-      number: selected.childNumber || '-',
-      name: selected.childName || '-',
-      version: selected.childVersion || '-',
-    }
-  } else {
-    checkoutTarget.value = {
-      number: part.value?.number || '-',
-      name: part.value?.name || '-',
-      version: part.value?.displayVersion || '-',
-    }
-  }
+  checkoutTarget.value = describeBomTarget()
   checkoutTargetOid.value = targetOid
   checkoutComment.value = ''
   checkoutModalVisible.value = true
@@ -4506,7 +4666,7 @@ async function confirmCheckout() {
       // 刷新详情与 BOM 树，更新检出状态，并重新定位选中行（刷新子件清单可编辑状态）
       await loadDetail()
       await loadHistory()
-      await loadBom()
+      await loadBom(true)
       reselectBomRow()
     } else {
       message.error(res.message || '检出失败')
@@ -4518,47 +4678,51 @@ async function confirmCheckout() {
   }
 }
 
-/** 检入（针对选中的 BOM 行目标 Part） */
-async function onCheckinPart() {
+/** 检入：先弹确认框带出目标行信息，确认后才真正执行 */
+function onCheckinPart() {
   const targetOid = resolveBomTargetPartOid()
   if (!targetOid) return
-  checkoutSaving.value = true
-  try {
-    const res = await checkinPart(targetOid)
-    if (res.code === 200) {
-      message.success('检入成功')
-      await loadDetail()
-      await loadHistory()
-      await loadBom()
-      reselectBomRow()
-    } else {
-      message.error(res.message || '检入失败')
-    }
-  } catch (e) {
-    message.error(e?.response?.data?.message || '检入失败')
-  } finally {
-    checkoutSaving.value = false
-  }
+  actionConfirmType.value = 'checkin'
+  actionTarget.value = describeBomTarget()
+  actionTargetOid.value = targetOid
+  actionConfirmVisible.value = true
 }
 
-/** 取消检出：解除检出，不保留副本（与检入不同） */
-async function onUndoCheckoutPart() {
+/** 取消检出：解除检出，不保留副本（与检入不同）；同样先确认目标行 */
+function onUndoCheckoutPart() {
   const targetOid = resolveBomTargetPartOid()
   if (!targetOid) return
+  actionConfirmType.value = 'undo'
+  actionTarget.value = describeBomTarget()
+  actionTargetOid.value = targetOid
+  actionConfirmVisible.value = true
+}
+
+/** 确认检入 / 取消检出：只有这里才发请求 */
+async function confirmPartAction() {
+  const targetOid = actionTargetOid.value
+  const type = actionConfirmType.value
+  if (!targetOid) return
+  const isCheckin = type === 'checkin'
   checkoutSaving.value = true
   try {
-    const res = await undoCheckoutPart(targetOid)
+    const res = isCheckin
+      ? await checkinPart(targetOid)
+      : await undoCheckoutPart(targetOid)
     if (res.code === 200) {
-      message.success('取消检出成功')
+      message.success(isCheckin ? '检入成功' : '取消检出成功')
+      actionConfirmVisible.value = false
+      actionTargetOid.value = null
+      actionTarget.value = null
       await loadDetail()
       await loadHistory()
-      await loadBom()
+      await loadBom(true)
       reselectBomRow()
     } else {
-      message.error(res.message || '取消检出失败')
+      message.error(res.message || (isCheckin ? '检入失败' : '取消检出失败'))
     }
   } catch (e) {
-    message.error(e?.response?.data?.message || '取消检出失败')
+    message.error(e?.response?.data?.message || (isCheckin ? '检入失败' : '取消检出失败'))
   } finally {
     checkoutSaving.value = false
   }
@@ -5025,6 +5189,8 @@ const cadLinksByType = computed(() => {
   const groups = {
     THREE_D: [], TWO_D: [], DRAWING: [],
     SYMBOL: [], FOOTPRINT: [], DATASHEET: [], ENG_DOCUMENT: [],
+    // PCBA：原理图检入自动建立，布局图为 PCB 检入预留
+    SCHEMATIC: [], PCB_LAYOUT: [],
   }
   for (const link of cadEngDocLinks.value || []) {
     const t = String(link?.linkType || 'ENG_DOCUMENT').toUpperCase()
@@ -5041,7 +5207,23 @@ const cadPrimaryLink = computed(() => ({
   SYMBOL: cadLinksByType.value.SYMBOL[0] || null,
   FOOTPRINT: cadLinksByType.value.FOOTPRINT[0] || null,
   DATASHEET: cadLinksByType.value.DATASHEET[0] || null,
+  SCHEMATIC: cadLinksByType.value.SCHEMATIC[0] || null,
+  PCB_LAYOUT: cadLinksByType.value.PCB_LAYOUT[0] || null,
 }))
+
+/**
+ * 打开「关联原理图」的 Design View。
+ *
+ * <p>{@code ecadSchematicOid} 由后端按工程数据反查 ECAD 原理图带回；没有 ECAD 侧数据
+ * （例如用户手工关联了一份原理图工程数据）就只显示编号，不给跳转入口。
+ */
+function openSchematicView(link) {
+  if (!link?.ecadSchematicOid) {
+    message.info('该工程数据没有对应的 ECAD 原理图，无法打开 Design View')
+    return
+  }
+  router.push({ name: 'SchematicViewer', params: { schematicOid: link.ecadSchematicOid } })
+}
 
 /** 单条解除关联（CAD 卡片内使用） */
 function onUnlinkEngDoc(link) {

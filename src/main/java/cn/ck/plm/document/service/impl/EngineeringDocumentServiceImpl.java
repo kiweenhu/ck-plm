@@ -9,6 +9,7 @@ package cn.ck.plm.document.service.impl;
 
 import cn.ck.plm.base.entity.IterationEntity;
 import cn.ck.plm.base.entity.MasterEntity;
+import cn.ck.plm.base.service.PdfThumbnailService;
 import cn.ck.plm.base.service.api.LifecycleStatusService;
 import cn.ck.plm.base.service.api.LifecycleTemplateService;
 import cn.ck.plm.base.service.api.NumberService;
@@ -22,12 +23,13 @@ import cn.ck.plm.document.mapper.EngineeringDocumentIterationMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.document.service.EngDocPartLinkService;
 import cn.ck.plm.document.service.api.EngineeringDocumentService;
+import cn.ck.plm.ecad.entity.EcadSchematic;
+import cn.ck.plm.ecad.mapper.EcadSchematicMapper;
 import cn.ck.plm.softtype.entity.TypeDefinition;
 import cn.ck.plm.base.entity.LifecycleStatus;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
 import cn.ck.plm.cls.service.impl.ClsIbaDataSupport;
 import cn.ck.plm.softtype.dto.SoftTypeInstanceResult;
-import cn.ck.plm.softtype.entity.TypeDefinition;
 import cn.ck.plm.softtype.service.api.SoftTypeInstanceCapability;
 import cn.ck.plm.softtype.service.api.TypeDefinitionService;
 import cn.ck.plm.softtype.service.impl.IbaDataSupport;
@@ -84,6 +86,10 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
     private final ClsIbaDataService clsIbaDataService;
     private final ObjectMapper objectMapper;
     private final EngDocPartLinkService engDocPartLinkService;
+    /** 列表缩略图：主文件是 PDF 时取首页渲染成 PNG（原理图检入件就是这样展示的） */
+    private final PdfThumbnailService pdfThumbnailService;
+    /** 原理图镜像：PDF 导出的 oid 记在原理图上，不在工程数据迭代里 */
+    private final EcadSchematicMapper ecadSchematicMapper;
 
     public EngineeringDocumentServiceImpl(EngineeringDocumentMapper engDocumentMapper,
                                           EngineeringDocumentIterationMapper iterationMapper,
@@ -97,7 +103,9 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
                                           ClsIbaDataSupport clsIbaDataSupport,
                                           ClsIbaDataService clsIbaDataService,
                                           ObjectMapper objectMapper,
-                                          EngDocPartLinkService engDocPartLinkService) {
+                                          EngDocPartLinkService engDocPartLinkService,
+                                          PdfThumbnailService pdfThumbnailService,
+                                          EcadSchematicMapper ecadSchematicMapper) {
         this.engDocumentMapper = engDocumentMapper;
         this.iterationMapper = iterationMapper;
         this.numberService = numberService;
@@ -111,6 +119,8 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         this.clsIbaDataService = clsIbaDataService;
         this.objectMapper = objectMapper;
         this.engDocPartLinkService = engDocPartLinkService;
+        this.pdfThumbnailService = pdfThumbnailService;
+        this.ecadSchematicMapper = ecadSchematicMapper;
     }
 
     // ==================== 能力宿主策略（SoftTypeInstanceCapability）====================
@@ -658,7 +668,16 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
 
     @Override
     public List<EngineeringDocumentVO> findVOsByFolder(String folderOid) {
-        List<EngineeringDocument> docs = engDocumentMapper.selectByFolderOid(folderOid);
+        return toVOs(engDocumentMapper.selectByFolderOid(folderOid));
+    }
+
+    @Override
+    public List<EngineeringDocumentVO> findVOsByType(String typeDefinitionCode) {
+        return toVOs(engDocumentMapper.selectByTypeDefinitionCode(typeDefinitionCode));
+    }
+
+    /** 装配列表 VO：迭代 / 生命周期 / 类型名 / 缩略图 / ECAD 入口一次补齐，供文件夹与按类型查询复用 */
+    private List<EngineeringDocumentVO> toVOs(List<EngineeringDocument> docs) {
         List<EngineeringDocumentVO> vos = new java.util.ArrayList<>();
         // 同一文件夹的工程数据通常共用模板：按模板子版本缓存"状态 → 可修订"
         Map<String, Map<String, Boolean>> revisableCache = new HashMap<>();
@@ -685,6 +704,15 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
             }
 
             EngineeringDocumentIteration latestIter = iterationMapper.selectLatestByMasterOid(doc.getOid());
+            // 原理图：先反查 ECAD 侧对象 —— 缩略图取 PDF 导出件（迭代主文件是 .dsn，浏览器显示不了），
+            // 同时把原理图 oid 交给前端，作为 Design View 在线浏览的入口
+            EcadSchematic schematic = null;
+            if ("SCHEMATIC".equalsIgnoreCase(doc.getTypeDefinitionCode())) {
+                schematic = ecadSchematicMapper.selectByEngDocumentOid(doc.getOid());
+                if (schematic != null) {
+                    vo.setEcadSchematicOid(schematic.getOid());
+                }
+            }
             if (latestIter != null) {
                 vo.setIterationOid(latestIter.getOid());
                 vo.setRevision(latestIter.getRevision());
@@ -693,8 +721,19 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
                 vo.setCheckedOut(latestIter.isCheckedOut());
                 vo.setCheckedOutBy(latestIter.getCheckedOutBy());
                 vo.setCheckedOutComment(latestIter.getCheckedOutComment());
+                vo.setCheckedOutAt(latestIter.getCheckedOutAt() != null
+                        ? latestIter.getCheckedOutAt().toString() : null);
                 vo.setLatest(latestIter.isLatest());
                 vo.setCkfileOid(latestIter.getCkfileOid());
+                // 列表缩略图：优先用原理图的 PDF 导出件，其它类型退回主文件；
+                // PDF 由后端取首页渲染成 PNG 并缓存
+                String thumbSource = latestIter.getCkfileOid();
+                if (schematic != null && schematic.getThumbnailCkfileOid() != null) {
+                    thumbSource = schematic.getThumbnailCkfileOid();
+                }
+                if (thumbSource != null) {
+                    vo.setThumbnailCkfileOid(pdfThumbnailService.ensureThumbnail(thumbSource));
+                }
                 vo.setCadName(latestIter.getCadName());
                 vo.setCadType(latestIter.getCadType());
                 vo.setCadTool(latestIter.getCadTool());

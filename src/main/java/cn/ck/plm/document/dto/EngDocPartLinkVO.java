@@ -50,6 +50,12 @@ public class EngDocPartLinkVO {
     private String engDocVersion;
     /** 工程数据最新成功转换的缩略图文件 oid（CAD 描述卡片用） */
     private String thumbnailCkfileOid;
+    /**
+     * 对应的 ECAD 原理图 oid（仅原理图有值）。
+     *
+     * <p>PCBA 的「关联原理图」卡片据此跳转 Design View；为空表示这份工程数据不是原理图。
+     */
+    private String ecadSchematicOid;
 
     // ==================== 构建规则 ====================
 
@@ -107,6 +113,9 @@ public class EngDocPartLinkVO {
 
     public String getThumbnailCkfileOid() { return thumbnailCkfileOid; }
     public void setThumbnailCkfileOid(String thumbnailCkfileOid) { this.thumbnailCkfileOid = thumbnailCkfileOid; }
+
+    public String getEcadSchematicOid() { return ecadSchematicOid; }
+    public void setEcadSchematicOid(String ecadSchematicOid) { this.ecadSchematicOid = ecadSchematicOid; }
 
     public String getAssocType() { return assocType; }
     public void setAssocType(String assocType) { this.assocType = assocType; }

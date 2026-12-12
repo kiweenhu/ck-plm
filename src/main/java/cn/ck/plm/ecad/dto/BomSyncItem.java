@@ -28,6 +28,9 @@ public class BomSyncItem {
     /** PLM 部件编号（Capture 的 Part Number 属性；为空则按 value 关键词匹配） */
     private String partNumber;
 
+    /** 元器件名称（BOM 的 Part 列，如 100uF / PIC32MX440F512H；PCBA 装配同步按它匹配或新建电子元器件） */
+    private String partName;
+
     /** PCB 封装（Capture 的 PCB Footprint 属性） */
     private String footprint;
 
@@ -55,6 +58,9 @@ public class BomSyncItem {
 
     public String getPartNumber() { return partNumber; }
     public void setPartNumber(String partNumber) { this.partNumber = partNumber; }
+
+    public String getPartName() { return partName; }
+    public void setPartName(String partName) { this.partName = partName; }
 
     public String getFootprint() { return footprint; }
     public void setFootprint(String footprint) { this.footprint = footprint; }

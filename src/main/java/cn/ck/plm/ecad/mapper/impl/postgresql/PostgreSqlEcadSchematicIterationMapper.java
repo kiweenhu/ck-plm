@@ -26,13 +26,13 @@ public interface PostgreSqlEcadSchematicIterationMapper extends EcadSchematicIte
     @Insert("INSERT INTO ck_ecad_schematic_iteration (oid, master_oid, revision, iteration, " +
             "display_version, latest, checked_out, checked_out_by, checked_out_comment, " +
             "derived_from_oid, derived_at, status, ckfile_oid, sheet_count, component_count, " +
-            "bom_json, tenant_oid, creator, created_at, updater, updated_at, delete_mark) " +
+            "bom_json, eng_iteration_oid, placeholder, tenant_oid, creator, created_at, updater, updated_at, delete_mark) " +
             "VALUES (#{oid}, #{masterOid}, #{revision}, #{iteration}, " +
             "#{displayVersion}, #{latest}, #{checkedOut}, #{checkedOutBy}, #{checkedOutComment}, " +
             "#{derivedFromOid}, #{derivedAt}, " +
             "#{status, typeHandler=cn.ck.plm.base.typehandler.LifecycleStatusTypeHandler}, " +
             "#{ckfileOid}, #{sheetCount}, #{componentCount}, " +
-            "#{bomJson}::jsonb, #{tenantOid}, #{creator}, #{createdAt}, #{updater}, #{updatedAt}, #{deleteMark})")
+            "#{bomJson}::jsonb, #{engIterationOid}, #{placeholder}, #{tenantOid}, #{creator}, #{createdAt}, #{updater}, #{updatedAt}, #{deleteMark})")
     int insert(EcadSchematicIteration iteration);
 
     @Override
@@ -42,7 +42,9 @@ public interface PostgreSqlEcadSchematicIterationMapper extends EcadSchematicIte
             "derived_from_oid = #{derivedFromOid}, derived_at = #{derivedAt}, " +
             "status = #{status, typeHandler=cn.ck.plm.base.typehandler.LifecycleStatusTypeHandler}, " +
             "ckfile_oid = #{ckfileOid}, sheet_count = #{sheetCount}, component_count = #{componentCount}, " +
-            "bom_json = #{bomJson}::jsonb, updater = #{updater}, updated_at = #{updatedAt} " +
+            "bom_json = #{bomJson}::jsonb, eng_iteration_oid = #{engIterationOid}, " +
+            "placeholder = #{placeholder}, " +
+            "updater = #{updater}, updated_at = #{updatedAt} " +
             "WHERE oid = #{oid}")
     int update(EcadSchematicIteration iteration);
 
@@ -55,7 +57,7 @@ public interface PostgreSqlEcadSchematicIterationMapper extends EcadSchematicIte
     String SELECT_COLUMNS = "SELECT oid, master_oid, revision, iteration, display_version, " +
             "latest, checked_out, checked_out_by, checked_out_comment, derived_from_oid, derived_at, " +
             "status, ckfile_oid, sheet_count, component_count, " +
-            "bom_json::text AS bom_json, tenant_oid, " +
+            "bom_json::text AS bom_json, eng_iteration_oid, placeholder, tenant_oid, " +
             "creator, created_at, updater, updated_at, delete_mark FROM ck_ecad_schematic_iteration ";
 
     @Select(SELECT_COLUMNS + "WHERE oid = #{oid}")
@@ -76,6 +78,8 @@ public interface PostgreSqlEcadSchematicIterationMapper extends EcadSchematicIte
             @Result(property = "sheetCount",        column = "sheet_count"),
             @Result(property = "componentCount",    column = "component_count"),
             @Result(property = "bomJson",           column = "bom_json"),
+            @Result(property = "engIterationOid",    column = "eng_iteration_oid"),
+            @Result(property = "placeholder",       column = "placeholder"),
             @Result(property = "tenantOid",         column = "tenant_oid"),
             @Result(property = "creator",           column = "creator"),
             @Result(property = "createdAt",         column = "created_at"),

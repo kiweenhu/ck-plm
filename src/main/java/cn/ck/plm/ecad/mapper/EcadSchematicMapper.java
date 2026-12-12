@@ -33,4 +33,7 @@ public interface EcadSchematicMapper {
 
     /** 按设计项目查询（含未逻辑删除的） */
     List<EcadSchematic> selectByProjectOid(String projectOid);
+
+    /** 按镜像的工程数据 oid 查询（研发资料列表取缩略图用） */
+    EcadSchematic selectByEngDocumentOid(String engDocumentOid);
 }

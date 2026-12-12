@@ -54,6 +54,22 @@ public class EcadSchematic extends BaseEntity implements TenantEntity {
     /** 最新迭代 oid（冗余，加速"取最新版"） */
     private String latestIterationOid;
 
+    /** 服务端存储文件夹 oid（引用 ck_folder.oid） */
+    private String folderOid;
+
+    /** 原理图缩略图 PDF 对应的 CKFile oid */
+    private String thumbnailCkfileOid;
+
+    /**
+     * 对应的工程数据主对象 oid（ck_eng_document，软类型 SCHEMATIC）。
+     *
+     * <p>原理图在平台对象模型里的"身份"由工程数据承载（编号 / 版本 / 生命周期 / 容器归属），
+     * 交付件绑定、变更与问题对象、CAD 可视化都只认 {@code ck_eng_document}。
+     * 本表继续保存 ECAD 专有数据（.DSN 文件、BOM 快照、设计实例），二者由检入链路幂等同步。
+     * 为空表示尚未同步（老数据在下次检出/检入或启动回填时补齐）。
+     */
+    private String engDocumentOid;
+
     /** 租户 oid */
     private String tenantOid;
 
@@ -82,6 +98,15 @@ public class EcadSchematic extends BaseEntity implements TenantEntity {
 
     public String getLatestIterationOid() { return latestIterationOid; }
     public void setLatestIterationOid(String latestIterationOid) { this.latestIterationOid = latestIterationOid; }
+
+    public String getFolderOid() { return folderOid; }
+    public void setFolderOid(String folderOid) { this.folderOid = folderOid; }
+
+    public String getThumbnailCkfileOid() { return thumbnailCkfileOid; }
+    public void setThumbnailCkfileOid(String thumbnailCkfileOid) { this.thumbnailCkfileOid = thumbnailCkfileOid; }
+
+    public String getEngDocumentOid() { return engDocumentOid; }
+    public void setEngDocumentOid(String engDocumentOid) { this.engDocumentOid = engDocumentOid; }
 
     @Override
     public String getTenantOid() { return tenantOid; }

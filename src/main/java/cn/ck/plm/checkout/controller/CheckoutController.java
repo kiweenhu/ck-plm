@@ -7,6 +7,7 @@ package cn.ck.plm.checkout.controller;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.checkout.dto.CheckoutVO;
 import cn.ck.plm.checkout.service.api.CheckoutService;
+import cn.ck.plm.checkout.service.impl.CheckinWithBomServiceImpl;
 import cn.ck.plm.checkout.service.impl.CheckoutOperationServiceImpl;
 import cn.ck.plm.checkout.service.impl.CheckoutPackageServiceImpl;
 import cn.ck.plm.iam.dto.ApiResponse;
@@ -16,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.io.IOException;
@@ -34,13 +36,16 @@ public class CheckoutController {
     private final CheckoutService checkoutService;
     private final CheckoutOperationServiceImpl operationService;
     private final CheckoutPackageServiceImpl packageService;
+    private final CheckinWithBomServiceImpl checkinWithBomService;
 
     public CheckoutController(CheckoutService checkoutService,
                               CheckoutOperationServiceImpl operationService,
-                              CheckoutPackageServiceImpl packageService) {
+                              CheckoutPackageServiceImpl packageService,
+                              CheckinWithBomServiceImpl checkinWithBomService) {
         this.checkoutService = checkoutService;
         this.operationService = operationService;
         this.packageService = packageService;
+        this.checkinWithBomService = checkinWithBomService;
     }
 
     /** 我的检出列表 */
@@ -108,6 +113,50 @@ public class CheckoutController {
         } catch (Exception e) {
             log.error("检入失败: body={}", body, e);
             return ApiResponse.fail(500, "检入失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * ECAD 原理图检入事务：释放锁、保存 PDF 缩略图并同步 BOM/Part。
+     *
+     * <pre>
+     * POST /api/checkout/checkin-with-bom  (multipart/form-data)
+     * entityType=ECAD_SCHEMATIC
+     * entityOid=uuid
+     * bom=[{"reference":"C1","quantity":1,"partNumber":"PN-1"}]
+     * pdf=@file
+     * html=@sheet-001.html (可重复，每页一个)
+     * htmlManifest=[{"index":1,"name":"Sheet-01","fileName":"sheet-001.html"}]
+     * folderOid=uuid (optional)
+     * folderName=string (optional)
+     * </pre>
+     */
+    @PostMapping(value = "/checkin-with-bom", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<Map<String, Object>> checkinWithBom(
+            @RequestParam("entityType") String entityType,
+            @RequestParam("entityOid") String entityOid,
+            @RequestParam("bom") String bomJson,
+            @RequestParam("pdf") MultipartFile pdf,
+            @RequestParam(value = "html", required = false) MultipartFile[] htmlPages,
+            @RequestParam(value = "htmlManifest", required = false) String htmlManifest,
+            @RequestParam(value = "folderOid", required = false) String folderOid,
+            @RequestParam(value = "folderName", required = false) String folderName) {
+        try {
+            return ApiResponse.ok(checkinWithBomService.checkinWithBom(
+                    entityType, entityOid, bomJson, pdf,
+                    htmlPages == null ? java.util.Collections.emptyList()
+                            : java.util.Arrays.asList(htmlPages),
+                    htmlManifest, folderOid, folderName, UserContext.get()));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (IllegalStateException e) {
+            return ApiResponse.fail(409, e.getMessage());
+        } catch (IOException e) {
+            log.error("检入并同步 BOM 失败: oid={}", entityOid, e);
+            return ApiResponse.fail(500, "检入并同步 BOM 失败: " + e.getMessage());
+        } catch (Exception e) {
+            log.error("检入并同步 BOM 失败: oid={}", entityOid, e);
+            return ApiResponse.fail(500, "检入并同步 BOM 失败: " + e.getMessage());
         }
     }
 

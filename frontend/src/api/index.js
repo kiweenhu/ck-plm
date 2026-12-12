@@ -762,6 +762,9 @@ const ENTITY_API_PATH = {
   ENG_DOCUMENT: 'eng-documents',
   FOOTPRINT: 'eng-documents',
   SYMBOL: 'eng-documents',
+  // 电子设计域的设计数据同样挂在工程数据宿主上（ECAD 检入链路同步生成 SCHEMATIC / PCB_LAYOUT）
+  SCHEMATIC: 'eng-documents',
+  PCB_LAYOUT: 'eng-documents',
 }
 
 /** 创建产品线 */
@@ -3386,6 +3389,20 @@ export function convertCadModel(data) {
 /** 查询某迭代最近一次转换记录（前端轮询入口） */
 export function getLatestCadVisualization(engDocIterationOid) {
   return request.get('/cad-visualizations/latest', { params: { engDocIterationOid } })
+}
+
+/**
+ * 查询原理图最近一次检入的 Design View 在线浏览产物。
+ *
+ * <p>返回 {@code entryUrl}（整份设计单文件 HTML）与 {@code pages} 页清单；
+ * 该原理图从未带 HTML 检入时后端返回 404（code=404），调用方据此提示"请重新检入"。
+ * 这里 {skipErrorToast}：404 是正常业务分支，页面自己给空状态，别弹两次。
+ */
+export function getLatestEcadVisualization(schematicOid) {
+  return request.get('/ecad-visualizations/latest', {
+    params: { schematicOid },
+    skipErrorToast: true
+  })
 }
 
 /** 从 member_link 构建装配结构树（含编码 / CAD 名称 / 版本 / 缩略图） */

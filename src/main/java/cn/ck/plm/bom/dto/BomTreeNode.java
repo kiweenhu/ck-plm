@@ -53,6 +53,14 @@ public class BomTreeNode {
     /** 行号 */
     private Integer lineNumber;
 
+    /**
+     * 位号串（如 "C2,C3,C9"）：只有 ECAD 原理图 BOM 同步来的行才有值，普通 BOM 行为空。
+     */
+    private String reference;
+
+    /** 行来源：MANUAL（手工）/ ECAD（原理图同步）。前端回写时原样带回，避免把 ECAD 行改成 MANUAL。 */
+    private String source;
+
     /** 单位成本 */
     private Double unitCost;
 
@@ -161,6 +169,12 @@ public class BomTreeNode {
 
     public Integer getLineNumber() { return lineNumber; }
     public void setLineNumber(Integer lineNumber) { this.lineNumber = lineNumber; }
+
+    public String getReference() { return reference; }
+    public void setReference(String reference) { this.reference = reference; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
 
     public Double getUnitCost() { return unitCost; }
     public void setUnitCost(Double unitCost) { this.unitCost = unitCost; }

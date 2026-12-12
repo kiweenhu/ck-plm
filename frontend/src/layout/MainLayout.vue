@@ -110,8 +110,8 @@
           <a-menu-item key="/workflow/design" v-if="isTenantAdmin">流程清单</a-menu-item>
         </a-sub-menu>
 
-        <!-- 操作日志（所有登录用户可见） -->
-        <a-menu-item key="/log">
+        <!-- 操作日志（仅租户管理员可见）：含全租户人员的操作记录、IP 与 UA -->
+        <a-menu-item key="/log" v-if="isTenantAdmin">
           <template #icon><file-text-outlined /></template>
           <span>操作日志</span>
         </a-menu-item>

@@ -64,6 +64,14 @@ public interface PostgreSqlLicenseSessionMapper extends LicenseSessionMapper {
                                                          @Param("now") java.time.LocalDateTime now);
 
     @Override
+    @ResultMap("licenseSessionResult")
+    @Select(SELECT + "WHERE tenant_oid = #{tenantOid} "
+            + "AND status = 'ACTIVE' AND expires_at > #{now} "
+            + "ORDER BY product_code, username, acquired_at")
+    java.util.List<LicenseSession> selectActiveByTenant(@Param("tenantOid") String tenantOid,
+                                                        @Param("now") java.time.LocalDateTime now);
+
+    @Override
     @Select("SELECT COUNT(DISTINCT username) FROM " + TABLE
             + " WHERE tenant_oid = #{tenantOid} AND product_code = #{productCode} "
             + "AND status = 'ACTIVE' AND expires_at > #{now}")

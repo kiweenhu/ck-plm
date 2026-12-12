@@ -75,10 +75,14 @@ public class EngDocPartLink extends BaseEntity implements TenantEntity {
     public static final String LINK_TWO_D = "TWO_D";
     /** 工程图类别（前端工程图卡片使用） */
     public static final String LINK_DRAWING = "DRAWING";
+    /** 关联原理图：原理图（ECAD）作为 PCBA 的说明关系 */
+    public static final String LINK_SCHEMATIC = "SCHEMATIC";
+    /** 关联 PCBA 布局图（预留：未来 PCB 布局图与 PCBA 对象的关系） */
+    public static final String LINK_PCB_LAYOUT = "PCB_LAYOUT";
 
     private static final String[] LINK_TYPES = {
             LINK_ENG_DOCUMENT, LINK_SYMBOL, LINK_FOOTPRINT, LINK_DATASHEET,
-            LINK_THREE_D, LINK_TWO_D, LINK_DRAWING
+            LINK_THREE_D, LINK_TWO_D, LINK_DRAWING, LINK_SCHEMATIC, LINK_PCB_LAYOUT
     };
 
     /** 关系类型是否合法 */

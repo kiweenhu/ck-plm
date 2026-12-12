@@ -153,10 +153,38 @@ public class CKFileController {
         Map<String, String> result = ckFileService.findDigests(oids);
         if (oids != null) {
             for (String oid : oids) {
-                if (oid != null && !result.containsKey(oid)) result.put(oid, null);
+                if (oid == null) continue;
+                String digest = result.get(oid);
+                if (digest == null || digest.isBlank()) {
+                    // 早期检入没有写 digest，按已存文件补算并回写，否则状态永远「无法比对」
+                    result.put(oid, backfillDigest(oid));
+                }
             }
         }
         return ApiResponse.ok(result);
+    }
+
+    /** 历史数据摘要回填：读取存储文件算 SHA-256 并写回 ck_file */
+    private String backfillDigest(String oid) {
+        CKFile file = ckFileService.findByOid(oid);
+        if (file == null || CKFile.SOURCE_URL.equals(file.getSourceType())) return null;
+        try {
+            java.nio.file.Path path = fileStorage.resolvePath(file.getStoragePath(), file.getTenantOid());
+            if (path == null || !java.nio.file.Files.exists(path)
+                    || !java.nio.file.Files.isReadable(path)) {
+                return null;
+            }
+            String digest = sha256Of(java.nio.file.Files.newInputStream(path));
+            if (digest == null) return null;
+            file.setDigest(digest);
+            file.setUpdatedAt(java.time.LocalDateTime.now());
+            ckFileService.update(file);
+            log.info("已回填文件摘要: oid={}", oid);
+            return digest;
+        } catch (Exception e) {
+            log.warn("回填文件摘要失败: oid={}, {}", oid, e.getMessage());
+            return null;
+        }
     }
 
     /** 流式输出文件内容（用于在线预览） */
@@ -207,14 +235,21 @@ public class CKFileController {
             String disposition = inline ? "inline" : "attachment";
             String fileName = file.getFileName() != null ? file.getFileName() : file.getOid();
 
-            return ResponseEntity.ok()
+            ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                     .header("Content-Type", contentType)
                     .header("Content-Disposition", disposition + "; filename=\"" + fileName + "\"")
                     .header("Content-Length", String.valueOf(content.length))
                     .header("Cache-Control", "no-cache, no-store, must-revalidate")
                     .header("Pragma", "no-cache")
-                    .header("Expires", "0")
-                    .body(content);
+                    .header("Expires", "0");
+            // 原理图 HTML 由客户端生成后上传：CSP sandbox 让它运行在不透明源里，
+            // 既允许 Design View 的内联脚本渲染矢量图，又拿不到同源页面与 localStorage
+            // 里的登录态。
+            if (contentType != null
+                    && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("text/html")) {
+                builder.header("Content-Security-Policy", "sandbox allow-scripts");
+            }
+            return builder.body(content);
         } catch (IOException e) {
             log.error("读取文件失败: oid={}", file.getOid(), e);
             return ResponseEntity.internalServerError().build();

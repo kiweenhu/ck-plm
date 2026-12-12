@@ -1,5 +1,57 @@
 # 更新日志
 
+## [v0.5.0] - 2026-12-12
+
+**ECAD 原理图与平台对象体系打通** —— 原理图从「电子设计模块内部的对象」升级为平台可识别、可绑定交付件、可参与变更、可在线浏览的正式对象。
+
+### ECAD 与工程文档同步（新增）
+
+- **`EcadEngDocSync`**：原理图 → 工程数据（`ck_eng_document`，软类型 `SCHEMATIC`）同步器
+  - 修复的历史问题：ECAD 模块只写 `ck_ecad_schematic` + `_iteration`，而交付件绑定（`ck_deliverable_artifact_link` 候选查询）、变更 / 问题对象、CAD 可视化等平台能力**只读 `ck_eng_document`** —— 原理图检入后平台侧「查无此对象」
+  - 职责分工：`ck_ecad_*` 存电子设计数据（`.DSN` 主文件、BOM 快照、设计实例、同步日志）；`ck_eng_document*` 存平台对象身份（编号、容器归属、版本链、检出状态、生命周期，以及交付件 / 变更 / 问题可见性）
+- **`EcadEngDocBackfillInitializer`**：启动时回填历史原理图数据，补建缺失的 `eng_document`
+
+### PCBA 装配同步（新增）
+
+- **`PcbaAssemblySync`**：原理图检入时自动同步 PCBA
+  - 首次检入创建**同名 PCBA**（`PART` 下软类型 `PCBA`），归属与原理图相同的容器 / 文件夹，编号走 `PCBA` 类型绑定的编码规则
+  - 原理图作为 PCBA 的**说明关系**（`ck_eng_doc_part_link`，`linkType = SCHEMATIC`，前端显示「关联原理图」）
+  - 检入的 BOM 结构直接挂到 PCBA 迭代下：一行 = 一条 `ck_bom_links`，`Reference` 存位号串、`Quantity` 存数量、`Part` 列是电子元器件名称
+  - 元器件不存在时，自动在企业资源库「元器件库」新建 `ELECTRONIC` 零件
+  - PCB 布局图与 PCBA 的关系预留同一张 link 表（`linkType = PCB_LAYOUT`）
+
+### 原理图在线浏览（新增）
+
+- **`EcadVisualization`**（`ck_ecad_visualization`）+ **`EcadVisualizationPage`**（`ck_ecad_visualization_page`）
+  - 登记一次「检入迭代 → Web 可浏览 HTML」的转换
+  - 为什么单独一张表：机械 / 图纸轻量化（`ck_cad_visualization`、`ck_drawing_visualization`）挂在 `eng_doc_iteration_oid` 上且产物固定几列；而原理图迭代在 `ck_ecad_schematic_iteration`，一份 DSN 的**图页数不固定**，固定列放不下 —— 故头部信息与页明细分表
+  - 每页 HTML 是独立的 `ck_file` 记录（`FileCategory.CAD`），下载、权限、清理全走既有通道；前端用 `/api/ckfiles/{oid}/stream` 直接内联浏览
+- 前端 **`SchematicViewerPage.vue`** 原理图查看页
+
+### 检入与缩略图
+
+- **`CheckinWithBomServiceImpl`**：原理图检入事务 —— 创建迭代 / 释放锁、保存 PDF 缩略图、同步 BOM 与文件夹归属
+- **`PdfThumbnailService`**：把不能直接当图片显示的源文件渲染成 PNG 缩略图
+  - 当前场景：原理图检入上传的是 CAD 工具导出的 PDF，浏览器不能把 `application/pdf` 当 `<img>` 渲染
+  - 用 PDFBox 取首页渲染为 PNG，作为独立 `ck_file` 落盘；「源文件 → 缩略图」对应关系记在 `ck_file_thumbnail`，同一份 PDF 只渲染一次
+  - 渲染失败一律返回 `null`（列表退回占位图），不阻断查询
+
+### 移除
+
+- `integration/cadence/` 下的 Capture 集成插件（TCL 菜单 + Python CLI + 安装手册）已移除
+
+### 其他改进
+
+- base / document / bom / product / license / checkout / part 若干接口与查询调整
+- `schema.sql` 新增 ECAD 可视化相关表结构
+
+### 升级说明
+
+- 新增表由 `schema.sql` 自动创建（全幂等，重启即生效）
+- 历史原理图数据由 `EcadEngDocBackfillInitializer` 在启动时自动回填，无需手工 SQL
+
+---
+
 ## [v0.4.0] - 2026-12-01
 
 **工具集成与产品数模体验完善** —— 新增工具集成配置页，CAD 数模统一详情入口与结构评审联动，列表/页头口径全面对齐。
@@ -50,7 +102,7 @@
 - **ECAD BOM 同步**：`EcadBomSyncLog` 记录原理图 BOM 与 PLM 部件结构的同步过程与结果
 - **设计实例**：`EcadDesignInstance` 承载原理图在具体产品上下文中的实例
 - **API**：`EcadProjectController` / `EcadSchematicController`
-- **Cadence Capture 集成插件**（`integration/cadence/`）：TCL 菜单 + Python CLI + 安装与使用手册，设计端可直接调 PLM
+- **Cadence Capture 集成插件**（客户端代码已迁至独立项目 `CK-PLM-CadencePlugin`）：TCL 菜单 + Python CLI + 安装与使用手册，设计端可直接调 PLM
 
 ### 图纸转换（新增模块）
 

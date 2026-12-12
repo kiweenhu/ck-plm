@@ -23,17 +23,18 @@ public interface PostgreSqlEcadSchematicMapper extends EcadSchematicMapper {
 
     @Override
     @Insert("INSERT INTO ck_ecad_schematic (oid, number, name, description, project_oid, " +
-            "eda_tool, file_format, latest_iteration_oid, tenant_oid, " +
+            "eda_tool, file_format, latest_iteration_oid, folder_oid, thumbnail_ckfile_oid, eng_document_oid, tenant_oid, " +
             "creator, created_at, updater, updated_at, delete_mark) " +
             "VALUES (#{oid}, #{number}, #{name}, #{description}, #{projectOid}, " +
-            "#{edaTool}, #{fileFormat}, #{latestIterationOid}, #{tenantOid}, " +
+            "#{edaTool}, #{fileFormat}, #{latestIterationOid}, #{folderOid}, #{thumbnailCkfileOid}, #{engDocumentOid}, #{tenantOid}, " +
             "#{creator}, #{createdAt}, #{updater}, #{updatedAt}, #{deleteMark})")
     int insert(EcadSchematic schematic);
 
     @Override
     @Update("UPDATE ck_ecad_schematic SET name = #{name}, description = #{description}, " +
             "project_oid = #{projectOid}, eda_tool = #{edaTool}, file_format = #{fileFormat}, " +
-            "latest_iteration_oid = #{latestIterationOid}, " +
+            "latest_iteration_oid = #{latestIterationOid}, folder_oid = #{folderOid}, " +
+            "thumbnail_ckfile_oid = #{thumbnailCkfileOid}, eng_document_oid = #{engDocumentOid}, " +
             "updater = #{updater}, updated_at = #{updatedAt} " +
             "WHERE oid = #{oid}")
     int update(EcadSchematic schematic);
@@ -46,7 +47,7 @@ public interface PostgreSqlEcadSchematicMapper extends EcadSchematicMapper {
     // ==================== 查询映射 ====================
 
     String SELECT_COLUMNS = "SELECT oid, number, name, description, project_oid, " +
-            "eda_tool, file_format, latest_iteration_oid, tenant_oid, " +
+            "eda_tool, file_format, latest_iteration_oid, folder_oid, thumbnail_ckfile_oid, eng_document_oid, tenant_oid, " +
             "creator, created_at, updater, updated_at, delete_mark FROM ck_ecad_schematic ";
 
     @Select(SELECT_COLUMNS + "WHERE oid = #{oid} AND delete_mark = FALSE")
@@ -59,6 +60,9 @@ public interface PostgreSqlEcadSchematicMapper extends EcadSchematicMapper {
             @Result(property = "edaTool",             column = "eda_tool"),
             @Result(property = "fileFormat",          column = "file_format"),
             @Result(property = "latestIterationOid",  column = "latest_iteration_oid"),
+            @Result(property = "folderOid",           column = "folder_oid"),
+            @Result(property = "thumbnailCkfileOid",  column = "thumbnail_ckfile_oid"),
+            @Result(property = "engDocumentOid",      column = "eng_document_oid"),
             @Result(property = "tenantOid",           column = "tenant_oid"),
             @Result(property = "creator",             column = "creator"),
             @Result(property = "createdAt",           column = "created_at"),
@@ -79,4 +83,9 @@ public interface PostgreSqlEcadSchematicMapper extends EcadSchematicMapper {
             "ORDER BY created_at DESC")
     @ResultMap("ecadSchematicResult")
     List<EcadSchematic> selectByProjectOid(@Param("projectOid") String projectOid);
+
+    @Override
+    @Select(SELECT_COLUMNS + "WHERE eng_document_oid = #{engDocumentOid} AND delete_mark = FALSE LIMIT 1")
+    @ResultMap("ecadSchematicResult")
+    EcadSchematic selectByEngDocumentOid(@Param("engDocumentOid") String engDocumentOid);
 }

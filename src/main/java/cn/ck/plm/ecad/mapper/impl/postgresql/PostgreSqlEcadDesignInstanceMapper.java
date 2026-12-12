@@ -65,7 +65,14 @@ public interface PostgreSqlEcadDesignInstanceMapper extends EcadDesignInstanceMa
     List<EcadDesignInstance> selectByDesign(@Param("designOid") String designOid,
                                             @Param("designType") String designType);
 
+    /**
+     * 按零件编号取 oid。
+     *
+     * <p>注意：{@code ck_part} 主表没有 {@code delete_mark} 列（零件删除是物理 DELETE，
+     * 软删除标记只在 {@code ck_part_iteration} 上），这里不能带该条件，否则 PostgreSQL 直接报
+     * 「字段 delete_mark 不存在」，ECAD 检入时同步 BOM 会整单失败。
+     */
     @Override
-    @Select("SELECT oid FROM ck_part WHERE number = #{number} AND delete_mark = FALSE LIMIT 1")
+    @Select("SELECT oid FROM ck_part WHERE number = #{number} LIMIT 1")
     String selectPartOidByNumber(@Param("number") String number);
 }

@@ -73,6 +73,25 @@ public interface PostgreSqlDeliverableArtifactLinkMapper extends DeliverableArti
     @Select("SELECT root_type_code FROM ck_type_definition WHERE code = #{code} LIMIT 1")
     String selectRootTypeCode(@Param("code") String code);
 
+    /**
+     * 归属单元（系列 / 型号）的容器子树 —— 与「产品数模」页签同一套递归口径：
+     * 本节点 + 其全部下级系列 / 型号，候选只在这棵子树里取对象。
+     */
+    @Override
+    @Select("WITH RECURSIVE all_nodes AS ("
+            + " SELECT oid, parent_oid FROM ck_product_line"
+            + "   WHERE tenant_oid = #{tenantOid} AND COALESCE(delete_mark, FALSE) = FALSE"
+            + " UNION"
+            + " SELECT oid, parent_oid FROM ck_product_model"
+            + "   WHERE tenant_oid = #{tenantOid} AND COALESCE(delete_mark, FALSE) = FALSE"
+            + "), container_scope AS ("
+            + " SELECT oid FROM all_nodes WHERE oid = #{containerOid}"
+            + " UNION"
+            + " SELECT n.oid FROM all_nodes n JOIN container_scope s ON n.parent_oid = s.oid"
+            + ") SELECT oid FROM container_scope")
+    List<String> selectContainerScope(@Param("tenantOid") String tenantOid,
+                                      @Param("containerOid") String containerOid);
+
     // ==================== 候选查询（硬约束在 Controller 侧决定查哪张表、是否按类型过滤） ====================
 
     /**
@@ -89,10 +108,14 @@ public interface PostgreSqlDeliverableArtifactLinkMapper extends DeliverableArti
             + "'DOCUMENT' AS \"entityType\" FROM ck_document "
             + "<where>AND NOT EXISTS (SELECT 1 FROM ck_deliverable_artifact_link l"
             + " WHERE l.entity_type = 'DOCUMENT' AND l.entity_oid = ck_document.oid)"
+            + "<if test='scopeOids != null and scopeOids.size() > 0'>"
+            + "AND container_oid IN <foreach collection='scopeOids' item='scope' open='(' separator=',' close=')'>#{scope}</foreach> "
+            + "</if>"
             + "<if test='keyword != null and keyword != \"\"'>"
             + "AND (name ILIKE '%' || #{keyword} || '%' OR number ILIKE '%' || #{keyword} || '%')"
             + "</if></where> ORDER BY created_at DESC LIMIT 50</script>")
-    List<Map<String, Object>> searchDocumentCandidates(@Param("keyword") String keyword);
+    List<Map<String, Object>> searchDocumentCandidates(@Param("scopeOids") List<String> scopeOids,
+                                                       @Param("keyword") String keyword);
 
     @Override
     @Select("<script>SELECT oid AS \"oid\", number AS \"code\", name AS \"name\", "
@@ -101,10 +124,14 @@ public interface PostgreSqlDeliverableArtifactLinkMapper extends DeliverableArti
             + "<where>AND NOT EXISTS (SELECT 1 FROM ck_deliverable_artifact_link l"
             + " WHERE l.entity_type = 'ENG_DOCUMENT' AND l.entity_oid = ck_eng_document.oid)"
             + "<if test='typeCode != null and typeCode != \"\"'>AND type_definition_code = #{typeCode} </if>"
+            + "<if test='scopeOids != null and scopeOids.size() > 0'>"
+            + "AND container_oid IN <foreach collection='scopeOids' item='scope' open='(' separator=',' close=')'>#{scope}</foreach> "
+            + "</if>"
             + "<if test='keyword != null and keyword != \"\"'>"
             + "AND (name ILIKE '%' || #{keyword} || '%' OR number ILIKE '%' || #{keyword} || '%')"
             + "</if></where> ORDER BY created_at DESC LIMIT 50</script>")
     List<Map<String, Object>> searchEngDocCandidates(@Param("typeCode") String typeCode,
+                                                     @Param("scopeOids") List<String> scopeOids,
                                                      @Param("keyword") String keyword);
 
     @Override
@@ -114,10 +141,14 @@ public interface PostgreSqlDeliverableArtifactLinkMapper extends DeliverableArti
             + "<where>AND NOT EXISTS (SELECT 1 FROM ck_deliverable_artifact_link l"
             + " WHERE l.entity_type = 'PART' AND l.entity_oid = ck_part.oid)"
             + "<if test='typeCode != null and typeCode != \"\"'>AND type_definition_code = #{typeCode} </if>"
+            + "<if test='scopeOids != null and scopeOids.size() > 0'>"
+            + "AND container_oid IN <foreach collection='scopeOids' item='scope' open='(' separator=',' close=')'>#{scope}</foreach> "
+            + "</if>"
             + "<if test='keyword != null and keyword != \"\"'>"
             + "AND (name ILIKE '%' || #{keyword} || '%' OR number ILIKE '%' || #{keyword} || '%')"
             + "</if></where> ORDER BY created_at DESC LIMIT 50</script>")
     List<Map<String, Object>> searchPartCandidates(@Param("typeCode") String typeCode,
+                                                   @Param("scopeOids") List<String> scopeOids,
                                                    @Param("keyword") String keyword);
 
     /** 该对象已关联的交付件（唯一性：一个对象只属于一个交付件） */

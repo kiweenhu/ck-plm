@@ -141,7 +141,7 @@ public class TenantStatementInterceptor implements Interceptor {
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern INSERT_COLS = Pattern.compile(
-            "(INSERT\\s+INTO\\s+ck_\\w+\\s*)\\(([^)]+)\\)\\s*(VALUES\\s*)\\(([^)]+)\\)",
+            "(INSERT\\s+INTO\\s+ck_\\w+\\s*)\\(([^)]+)\\)\\s*(VALUES\\s*)",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
     private static final Pattern TENANT_FILTER = Pattern.compile(
@@ -343,20 +343,51 @@ public class TenantStatementInterceptor implements Interceptor {
 
     // ==================== INSERT 改写 ====================
 
+    /**
+     * 给 INSERT 补上 tenant_oid 列与值。
+     *
+     * <p><b>多行 VALUES 必须逐行补值</b>：早前实现只拼第一行
+     * （{@code VALUES (.., '租户'), (..)}），PostgreSQL 直接报
+     * "在 VALUES 列表中每个成员的长度必须相同" —— 编码规则创建时 2 个段
+     * （固定文本 + 流水号）走 {@code NumberSegmentMapper.batchInsert} 就是这条语句，
+     * 接口 500（2026-12-11 用户反馈）。单段规则仍能建，所以久未暴露。
+     *
+     * <p>括号深度 + 单引号字面量跟踪逐字扫描：深度回到 0 的那个 {@code ')'} 是
+     * 一行元组的结尾，在它前面补租户值（{@code now()} 这类函数调用的内层括号不受影响）。
+     */
     private String rewriteInsert(String sql, String tenantOid) {
         if (INSERT_HAS_TENANT_OID.matcher(sql).find()) {
             return sql;
         }
         Matcher m = INSERT_COLS.matcher(sql);
-        if (m.find()) {
-            String prefix = m.group(1);
-            String columns = m.group(2);
-            String valuesKw = m.group(3);
-            String values = m.group(4);
-            return prefix + "(" + columns + ", tenant_oid) " + valuesKw
-                    + "(" + values + ", '" + tenantOid + "')";
+        if (!m.find()) {
+            return sql;
         }
-        return sql;
+        String prefix = m.group(1);
+        String columns = m.group(2);
+        String valuesKw = m.group(3);
+        StringBuilder out = new StringBuilder(sql.length() + 64);
+        out.append(prefix).append('(').append(columns).append(", tenant_oid) ").append(valuesKw);
+        int depth = 0;
+        boolean inQuote = false;
+        for (int i = m.end(3); i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                inQuote = !inQuote;
+            } else if (!inQuote) {
+                if (c == '(') {
+                    depth++;
+                } else if (c == ')') {
+                    depth--;
+                    // 一行元组的收尾括号：补租户值，保证每一行的列数都和列清单一致
+                    if (depth == 0) {
+                        out.append(", '").append(tenantOid).append('\'');
+                    }
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     private String rewriteWhere(String sql, String tenantCondition) {

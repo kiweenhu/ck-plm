@@ -222,6 +222,8 @@ public class FileStorageService {
         EXT_MIME_MAP.put(".csv", "text/csv");
         EXT_MIME_MAP.put(".json", "application/json");
         EXT_MIME_MAP.put(".xml", "application/xml");
+        EXT_MIME_MAP.put(".html", "text/html");
+        EXT_MIME_MAP.put(".htm", "text/html");
         EXT_MIME_MAP.put(".zip", "application/zip");
         EXT_MIME_MAP.put(".rar", "application/x-rar-compressed");
         EXT_MIME_MAP.put(".stp", "application/step");

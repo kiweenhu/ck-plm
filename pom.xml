@@ -84,6 +84,15 @@
             <artifactId>openpdf</artifactId>
             <version>2.0.3</version>
         </dependency>
+        <!--
+          PDF 缩略图：把检入上传的 PDF（如原理图导出件）首页渲染成 PNG，供列表展示。
+          OpenPDF 只会写不会读，渲染必须用 PDFBox。
+        -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>2.0.31</version>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

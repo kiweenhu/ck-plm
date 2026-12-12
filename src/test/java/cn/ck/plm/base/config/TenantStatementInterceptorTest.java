@@ -86,6 +86,48 @@ class TenantStatementInterceptorTest {
     }
 
     @Test
+    void 单行INSERT补租户列与值() {
+        String sql = "INSERT INTO ck_part (oid, name) VALUES (?, ?)";
+
+        String out = interceptor.rewrite(sql, SqlCommandType.INSERT, TENANT);
+
+        assertThat(out).isEqualTo("INSERT INTO ck_part (oid, name, tenant_oid) VALUES (?, ?, '" + TENANT + "')");
+    }
+
+    @Test
+    void 值的函数调用括号不影响补值位置() {
+        String sql = "INSERT INTO ck_part (oid, name) VALUES (?, now())";
+
+        String out = interceptor.rewrite(sql, SqlCommandType.INSERT, TENANT);
+
+        assertThat(out).isEqualTo("INSERT INTO ck_part (oid, name, tenant_oid) VALUES (?, now(), '" + TENANT + "')");
+    }
+
+    @Test
+    void 多行VALUES每行都要补租户值() {
+        // 真实语句形态（PostgreSqlNumberSegmentMapper.batchInsert）：编码规则的多个段一次插入。
+        // 只给第一行补值时 PostgreSQL 报"在 VALUES 列表中每个成员的长度必须相同"，
+        // 编码规则创建（固定文本 + 流水号）因此 500。
+        String row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO ck_number_segment (oid, rule_code, sort_order, segment_type, "
+                + "fixed_value, date_format, serial_length, serial_start, current_value, description, config, "
+                + "creator, created_at, updater, updated_at) VALUES " + row + "," + row;
+
+        String out = interceptor.rewrite(sql, SqlCommandType.INSERT, TENANT);
+
+        String expectedRow = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '" + TENANT + "')";
+        assertThat(out).contains(", tenant_oid)");
+        assertThat(out).endsWith("VALUES " + expectedRow + "," + expectedRow);
+    }
+
+    @Test
+    void 已含tenant_oid列的INSERT不重复注入() {
+        String sql = "INSERT INTO ck_bom_links (oid, tenant_oid) VALUES (?, ?)";
+
+        assertThat(interceptor.rewrite(sql, SqlCommandType.INSERT, TENANT)).isEqualTo(sql);
+    }
+
+    @Test
     void 平台共享表注入平台或本租户() {
         String sql = "SELECT oid FROM ck_cls_page_layout WHERE cls_oid = ?";
 

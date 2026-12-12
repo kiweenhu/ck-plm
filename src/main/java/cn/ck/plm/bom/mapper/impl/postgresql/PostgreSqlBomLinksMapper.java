@@ -72,11 +72,11 @@ public interface PostgreSqlBomLinksMapper extends BomLinksMapper {
     @Override
     @Insert("INSERT INTO ck_bom_links (oid, code, name, description, " +
             "parent_iteration_oid, child_part_oid, child_iteration_oid, resolved_iteration_oid, " +
-            "quantity, unit, line_number, unit_cost, " +
+            "quantity, unit, line_number, unit_cost, reference, source, " +
             "tenant_oid, creator, created_at, updater, updated_at) " +
             "VALUES (#{oid}, #{code}, #{name}, #{description}, " +
             "#{parentIterationOid}, #{childPartOid}, #{childIterationOid}, #{resolvedIterationOid}, " +
-            "#{quantity}, #{unit}, #{lineNumber}, #{unitCost}, " +
+            "#{quantity}, #{unit}, #{lineNumber}, #{unitCost}, #{reference}, #{source}, " +
             "#{tenantOid}, #{creator}, #{createdAt}, #{updater}, #{updatedAt})")
     int insert(BomLinks bomLinks);
 
@@ -89,6 +89,7 @@ public interface PostgreSqlBomLinksMapper extends BomLinksMapper {
             "parent_iteration_oid = #{parentIterationOid}, child_part_oid = #{childPartOid}, " +
             "child_iteration_oid = #{childIterationOid}, resolved_iteration_oid = #{resolvedIterationOid}, " +
             "quantity = #{quantity}, unit = #{unit}, line_number = #{lineNumber}, unit_cost = #{unitCost}, " +
+            "reference = #{reference}, source = #{source}, " +
             "updater = #{updater}, updated_at = #{updatedAt} " +
             "WHERE oid = #{oid}")
     int update(BomLinks bomLinks);
@@ -101,9 +102,14 @@ public interface PostgreSqlBomLinksMapper extends BomLinksMapper {
     @Delete("DELETE FROM ck_bom_links WHERE parent_iteration_oid = #{parentIterationOid}")
     int deleteByParentIterationOid(@Param("parentIterationOid") String parentIterationOid);
 
+    @Override
+    @Delete("DELETE FROM ck_bom_links WHERE parent_iteration_oid = #{parentIterationOid} AND source = #{source}")
+    int deleteByParentIterationAndSource(@Param("parentIterationOid") String parentIterationOid,
+                                         @Param("source") String source);
+
     String SELECT_COLUMNS = "SELECT oid, code, name, description, " +
             "parent_iteration_oid, child_part_oid, child_iteration_oid, resolved_iteration_oid, " +
-            "quantity, unit, line_number, unit_cost, " +
+            "quantity, unit, line_number, unit_cost, reference, source, " +
             "tenant_oid, creator, created_at, updater, updated_at FROM ck_bom_links ";
 
     @Override
@@ -121,6 +127,8 @@ public interface PostgreSqlBomLinksMapper extends BomLinksMapper {
             @Result(property = "unit",                 column = "unit"),
             @Result(property = "lineNumber",           column = "line_number"),
             @Result(property = "unitCost",             column = "unit_cost"),
+            @Result(property = "reference",            column = "reference"),
+            @Result(property = "source",               column = "source"),
             @Result(property = "tenantOid",            column = "tenant_oid"),
             @Result(property = "creator",              column = "creator"),
             @Result(property = "createdAt",            column = "created_at"),

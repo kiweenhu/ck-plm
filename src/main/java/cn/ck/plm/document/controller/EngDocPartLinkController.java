@@ -15,6 +15,8 @@ import cn.ck.plm.document.entity.EngineeringDocumentIteration;
 import cn.ck.plm.document.mapper.EngineeringDocumentIterationMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.document.service.EngDocPartLinkService;
+import cn.ck.plm.ecad.entity.EcadSchematic;
+import cn.ck.plm.ecad.mapper.EcadSchematicMapper;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.part.entity.Part;
 import cn.ck.plm.part.entity.PartIteration;
@@ -67,19 +69,22 @@ public class EngDocPartLinkController {
     private final EngineeringDocumentMapper engDocumentMapper;
     private final EngineeringDocumentIterationMapper engIterationMapper;
     private final CadVisualizationMapper cadVisualizationMapper;
+    private final EcadSchematicMapper ecadSchematicMapper;
 
     public EngDocPartLinkController(EngDocPartLinkService linkService,
                                     PartIterationMapper partIterationMapper,
                                     PartMapper partMapper,
                                     EngineeringDocumentMapper engDocumentMapper,
                                     EngineeringDocumentIterationMapper engIterationMapper,
-                                    CadVisualizationMapper cadVisualizationMapper) {
+                                    CadVisualizationMapper cadVisualizationMapper,
+                                    EcadSchematicMapper ecadSchematicMapper) {
         this.linkService = linkService;
         this.partIterationMapper = partIterationMapper;
         this.partMapper = partMapper;
         this.engDocumentMapper = engDocumentMapper;
         this.engIterationMapper = engIterationMapper;
         this.cadVisualizationMapper = cadVisualizationMapper;
+        this.ecadSchematicMapper = ecadSchematicMapper;
     }
 
     // ==================== 查询 ====================
@@ -240,6 +245,13 @@ public class EngDocPartLinkController {
             vo.setEngDocNumber(document.getNumber());
             vo.setEngDocName(document.getName());
             vo.setEngDocType(document.getTypeDefinitionCode());
+            // 原理图的 PCBA 关系卡片要能直接跳 Design View，这里顺手带上 ECAD 侧 oid
+            if (document.getOid() != null) {
+                EcadSchematic schematic = ecadSchematicMapper.selectByEngDocumentOid(document.getOid());
+                if (schematic != null) {
+                    vo.setEcadSchematicOid(schematic.getOid());
+                }
+            }
         }
         // 跟随最新时把解析到的实际版本也回填，前端才能显示"当前指向哪一版"
         EngineeringDocumentIteration engIteration = link.isPinned()

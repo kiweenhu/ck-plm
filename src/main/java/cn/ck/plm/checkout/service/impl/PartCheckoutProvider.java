@@ -181,6 +181,10 @@ public class PartCheckoutProvider implements CheckoutProvider {
         // 连同行上的局部替代一起复制（替代挂在 BOM 行上，行 oid 换成新的，不跟着复制就会丢）
         copyBomLinksToIteration(currentIter.getOid(), copy.getOid(), user);
 
+        // 其它父件当前版本中指向本子件的 BOM 行，改指到刚生成的检出工作副本；
+        // 否则父件 BOM 树里的版本/锁仍停留在检出前的旧迭代。
+        retargetChildIterationRefs(entityOid, currentIter.getOid(), copy.getOid(), user);
+
         // 复制「部件 ↔ 资料」类关系：CAD 描述（三维/二维/工程图/图符/封装/Datasheet）
         // 与 说明/参考文档。这些关系挂在**零件迭代**上，不复制就随检出一起消失。
         copyLinkRelations(currentIter.getOid(), copy.getOid(), user);
@@ -301,6 +305,8 @@ public class PartCheckoutProvider implements CheckoutProvider {
             copy.setUnit(source.getUnit());
             copy.setLineNumber(source.getLineNumber());
             copy.setUnitCost(source.getUnitCost());
+            // 位号是 ECAD 同步写入的行级属性，不复制的话检出后新版本就丢了
+            copy.setReference(source.getReference());
             copy.setTenantOid(source.getTenantOid());
             copy.setCreatedAt(LocalDateTime.now());
             copy.setUpdatedAt(LocalDateTime.now());
@@ -314,6 +320,51 @@ public class PartCheckoutProvider implements CheckoutProvider {
         int copiedGroups = copySubstituteGroups(sourceIterationOid, targetIterationOid, linkOidMap, user);
         log.info("检出复制 BOM 行: source={}, target={}, count={}, 其中替代件={}, 成组替代={}",
                 sourceIterationOid, targetIterationOid, sourceLinks.size(), copiedSubstitutes, copiedGroups);
+    }
+
+    /**
+     * 子件检出 / 检入 / 取消检出后，把「父件当前最新版本」中指向该子件的 BOM 行改指到新迭代。
+     *
+     * <p>检出是新建 iteration+1 的工作副本，子件主对象的最新迭代变了，但父件 BOM 行上的
+     * childIterationOid 还指着旧迭代 —— 不跟着换，父件页里这行的版本和检出状态就都是旧的。
+     * 历史版本的 BOM 行刻意不更新：那是当时的定格，不该被子件的后续操作改写。
+     */
+    private void retargetChildIterationRefs(String childPartOid, String fromIterOid,
+                                            String toIterOid, String user) {
+        if (childPartOid == null || fromIterOid == null || toIterOid == null
+                || fromIterOid.equals(toIterOid)) {
+            return;
+        }
+        List<BomLinks> links = bomLinksMapper.selectByChildPartOid(childPartOid);
+        int changed = 0;
+        for (BomLinks link : links) {
+            boolean exactRef = fromIterOid.equals(link.getChildIterationOid());
+            boolean resolvedRef = !exactRef
+                    && (link.getChildIterationOid() == null || link.getChildIterationOid().isEmpty())
+                    && fromIterOid.equals(link.getResolvedIterationOid());
+            if (!exactRef && !resolvedRef) continue;
+
+            PartIteration parentIter = iterationMapper.selectByOid(link.getParentIterationOid());
+            if (parentIter == null || parentIter.getMasterOid() == null) continue;
+            PartIteration parentLatest = iterationMapper.selectLatestByMasterOid(parentIter.getMasterOid());
+            if (parentLatest == null || !parentLatest.getOid().equals(link.getParentIterationOid())) {
+                continue; // 父件历史版本：保持原样
+            }
+
+            if (exactRef) {
+                link.setChildIterationOid(toIterOid);
+            } else {
+                link.setResolvedIterationOid(toIterOid);
+            }
+            link.setUpdater(user);
+            link.setUpdatedAt(LocalDateTime.now());
+            bomLinksMapper.update(link);
+            changed++;
+        }
+        if (changed > 0) {
+            log.info("BOM 子件引用已更新: child={}, {} -> {}, rows={}",
+                    childPartOid, fromIterOid, toIterOid, changed);
+        }
     }
 
     /** 先批量问出"哪些 BOM 行设了局部替代"（一条 SQL；没有替代的行不用再查明细） */
@@ -491,6 +542,12 @@ public class PartCheckoutProvider implements CheckoutProvider {
             throw new IllegalStateException("只有检出人 " + checkedOutIter.getCheckedOutBy() + " 才能取消检出");
         }
 
+        // 取消检出会把工作副本迭代删掉：先让父件当前版本里指向它的 BOM 行退回源版本，
+        // 否则这些行会留下悬空引用，父件页再刷新时子件版本显示不出来。
+        if (sourceIter != null) {
+            retargetChildIterationRefs(entityOid, checkedOutIter.getOid(), sourceIter.getOid(), user);
+        }
+
         // 1. 清除检出后版本的下挂 BOM 行（撤销检出后，检出后版本的修改作废）
         int deletedLinks = bomLinksMapper.deleteByParentIterationOid(checkedOutIter.getOid());
 
@@ -538,6 +595,13 @@ public class PartCheckoutProvider implements CheckoutProvider {
         checkedOutIter.setCheckedOutComment(null);
         checkedOutIter.setUpdatedAt(LocalDateTime.now());
         iterationMapper.update(checkedOutIter);
+
+        // 检出时已把当前版本的 BOM 行改指到工作副本；这里再兜底迁移一次历史遗留行，
+        // 确保检入后父件 BOM 里子件版本就是刚检入的这一版。
+        if (checkedOutIter.getDerivedFromOid() != null) {
+            retargetChildIterationRefs(entityOid, checkedOutIter.getDerivedFromOid(),
+                    checkedOutIter.getOid(), user);
+        }
 
         log.info("检入成功: partOid={}, version={}.{}, user={}", entityOid,
                 checkedOutIter.getRevision(), checkedOutIter.getIteration(), user);

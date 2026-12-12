@@ -31,6 +31,14 @@ public class CKFileServiceImpl implements CKFileService {
     }
 
     @Override
+    @Transactional
+    public CKFile update(CKFile file) {
+        if (file == null || file.getOid() == null) return file;
+        ckFileMapper.update(file);
+        return file;
+    }
+
+    @Override
     public CKFile findByOid(String oid) {
         if (oid == null) return null;
         return ckFileMapper.selectByOid(oid);

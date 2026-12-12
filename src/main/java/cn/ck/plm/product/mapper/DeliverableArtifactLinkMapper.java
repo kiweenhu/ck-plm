@@ -45,14 +45,20 @@ public interface DeliverableArtifactLinkMapper {
     /** 类型 code → 宿主 code（ck_type_definition.root_type_code），用于候选查询路由 */
     String selectRootTypeCode(String code);
 
-    /** 候选：文档（keyword 可空） */
-    List<Map<String, Object>> searchDocumentCandidates(String keyword);
+    /**
+     * 归属单元（系列 / 型号）的容器子树：本节点 + 其全部下级系列 / 型号 oid。
+     * 候选只在该范围内取对象（2026-12-11 用户口径：只关联本系列 / 型号的产出物）。
+     */
+    List<String> selectContainerScope(String tenantOid, String containerOid);
 
-    /** 候选：工程数据（typeCode 可空 = 该宿主全部类型；keyword 可空） */
-    List<Map<String, Object>> searchEngDocCandidates(String typeCode, String keyword);
+    /** 候选：文档（scopeOids = 允许的容器集合；keyword 可空） */
+    List<Map<String, Object>> searchDocumentCandidates(List<String> scopeOids, String keyword);
 
-    /** 候选：零组件（typeCode 可空；keyword 可空） */
-    List<Map<String, Object>> searchPartCandidates(String typeCode, String keyword);
+    /** 候选：工程数据（typeCode 可空 = 该宿主全部类型；scopeOids 限定容器；keyword 可空） */
+    List<Map<String, Object>> searchEngDocCandidates(String typeCode, List<String> scopeOids, String keyword);
+
+    /** 候选：零组件（typeCode 可空；scopeOids 限定容器；keyword 可空） */
+    List<Map<String, Object>> searchPartCandidates(String typeCode, List<String> scopeOids, String keyword);
 
     /**
      * 该产出物已关联到的交付件 oid（没有关联返回 null）。

@@ -8,6 +8,7 @@
 package cn.ck.plm.product.controller;
 
 import cn.ck.plm.base.service.api.LifecycleStatusService;
+import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.process.dto.ProcessInstanceVO;
 import cn.ck.plm.process.service.api.ProcessService;
@@ -49,9 +50,11 @@ import java.util.UUID;
  *       其它 → 三类都可（兜底，不静默放宽类型）。</li>
  * </ul>
  *
- * <h3>跨容器</h3>
- * 允许引用资源库 / 其它型号的对象（用户明确要求）—— 候选查询不按容器过滤，
- * 返回 container_oid 供前端标注"本型号 / 其它容器"；创建时把容器快照落库。
+ * <h3>容器范围（2026-12-11 调整）</h3>
+ * 候选只取<b>当前交付件所属系列 / 型号及其下级</b>的对象 —— 早期"跨容器可引用资源库 / 其它型号"
+ * 的口径已按用户要求收紧：同一页面里列出无关容器的数模会让人误关联。容器子树的口径与
+ * 「产品数模」页签一致（本节点 + 全部下级系列 / 型号）；已存在的跨容器老关联仍原样回显，
+ * 只是为了不再产生新的跨容器引用。
  *
  * <h3>入口收敛</h3>
  * 关联的唯一写入口是交付件管理页（MethodologyInstancePanel → 产出物弹窗）；
@@ -257,7 +260,9 @@ public class DeliverableArtifactLinkController {
 
     /**
      * 候选产出物：按交付件的硬约束决定查哪张表、是否按类型过滤。
-     * 跨容器（不按 container_oid 过滤），前端用 containerOid 标注归属。
+     *
+     * <p>容器范围：只取该交付件归属系列 / 型号的子树（本节点 + 下级系列 / 型号），
+     * 与「产品数模」页签同一口径；归属为空时返回空清单，不放开成全租户清单。
      */
     @GetMapping("/candidates")
     public ApiResponse<List<Map<String, Object>>> candidates(@RequestParam String deliverableOid,
@@ -271,22 +276,31 @@ public class DeliverableArtifactLinkController {
         List<Map<String, Object>> result = new ArrayList<>();
         List<String> objectTypes = splitTypes(objectType);
 
+        // 容器子树：交付件挂在系列 / 型号下，候选不得越出这棵树（用户口径 2026-12-11）
+        String ownerOid = trim(deliverable.getOwnerOid());
+        List<String> scopeOids = ownerOid == null
+                ? List.of()
+                : linkMapper.selectContainerScope(TenantContext.get(), ownerOid);
+        if (scopeOids.isEmpty()) {
+            return ApiResponse.ok(result);
+        }
+
         if (!objectTypes.isEmpty()) {
             // 硬约束：objectType 可写多个类型；逐个解析宿主并查候选，最后按 oid 去重
             for (String type : objectTypes) {
                 String root = linkMapper.selectRootTypeCode(type);
                 if ("ENG_DOCUMENT".equals(root)) {
                     // 精确匹配列出的类型：ENG_DOCUMENT 只兼容历史数模，不放开到封装 / 符号
-                    result.addAll(linkMapper.searchEngDocCandidates(type, kw));
+                    result.addAll(linkMapper.searchEngDocCandidates(type, scopeOids, kw));
                 } else if ("PART".equals(root)) {
-                    result.addAll(linkMapper.searchPartCandidates(type, kw));
+                    result.addAll(linkMapper.searchPartCandidates(type, scopeOids, kw));
                 } else if ("DOCUMENT".equals(root)) {
-                    result.addAll(linkMapper.searchDocumentCandidates(kw));
+                    result.addAll(linkMapper.searchDocumentCandidates(scopeOids, kw));
                 } else {
                     // 未登记的类型 code（自定义）：三类都查、按类型过滤，至少不会查空
-                    result.addAll(linkMapper.searchDocumentCandidates(kw));
-                    result.addAll(linkMapper.searchEngDocCandidates(type, kw));
-                    result.addAll(linkMapper.searchPartCandidates(type, kw));
+                    result.addAll(linkMapper.searchDocumentCandidates(scopeOids, kw));
+                    result.addAll(linkMapper.searchEngDocCandidates(type, scopeOids, kw));
+                    result.addAll(linkMapper.searchPartCandidates(type, scopeOids, kw));
                 }
             }
             result = dedupeCandidates(result);
@@ -294,13 +308,13 @@ public class DeliverableArtifactLinkController {
             // 无 objectType：按 bindMode 落到宿主级；都空则三类全查
             String bindMode = trim(deliverable.getBindMode());
             if ("DOCUMENT".equalsIgnoreCase(bindMode)) {
-                result.addAll(linkMapper.searchDocumentCandidates(kw));
+                result.addAll(linkMapper.searchDocumentCandidates(scopeOids, kw));
             } else if ("PART_SET".equalsIgnoreCase(bindMode)) {
-                result.addAll(linkMapper.searchPartCandidates(null, kw));
+                result.addAll(linkMapper.searchPartCandidates(null, scopeOids, kw));
             } else {
-                result.addAll(linkMapper.searchDocumentCandidates(kw));
-                result.addAll(linkMapper.searchEngDocCandidates(null, kw));
-                result.addAll(linkMapper.searchPartCandidates(null, kw));
+                result.addAll(linkMapper.searchDocumentCandidates(scopeOids, kw));
+                result.addAll(linkMapper.searchEngDocCandidates(null, scopeOids, kw));
+                result.addAll(linkMapper.searchPartCandidates(null, scopeOids, kw));
             }
         }
         return ApiResponse.ok(result);

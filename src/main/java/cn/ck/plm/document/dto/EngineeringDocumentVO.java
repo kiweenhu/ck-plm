@@ -48,6 +48,8 @@ public class EngineeringDocumentVO {
     private String checkedOutBy;
     /** 检出注释 */
     private String checkedOutComment;
+    /** 检出时间（CAD 插件判定「我的检出」时展示） */
+    private String checkedOutAt;
     /** 是否为最新版 */
     private Boolean latest;
 
@@ -61,6 +63,16 @@ public class EngineeringDocumentVO {
 
     // ===== 文件信息 =====
     private String ckfileOid;
+    /**
+     * 缩略图文件 oid（可直接作为 &lt;img&gt; 源）。
+     * 主文件是 PDF 时由后端取首页渲染成 PNG，图片文件则与 ckfileOid 相同；无则为 null。
+     */
+    private String thumbnailCkfileOid;
+    /**
+     * 对应的 ECAD 原理图 oid（仅 {@code SCHEMATIC} 有值）。
+     * 前端据此打开 Design View 在线浏览；为空表示这份工程数据不是原理图。
+     */
+    private String ecadSchematicOid;
 
     // ===== CAD 专有属性（工程数据特有） =====
     /** CAD 名称，如 part_a.prt */
@@ -142,6 +154,9 @@ public class EngineeringDocumentVO {
     public String getCheckedOutComment() { return checkedOutComment; }
     public void setCheckedOutComment(String checkedOutComment) { this.checkedOutComment = checkedOutComment; }
 
+    public String getCheckedOutAt() { return checkedOutAt; }
+    public void setCheckedOutAt(String checkedOutAt) { this.checkedOutAt = checkedOutAt; }
+
     public Boolean getLatest() { return latest; }
     public void setLatest(Boolean latest) { this.latest = latest; }
 
@@ -156,6 +171,12 @@ public class EngineeringDocumentVO {
 
     public String getCkfileOid() { return ckfileOid; }
     public void setCkfileOid(String ckfileOid) { this.ckfileOid = ckfileOid; }
+
+    public String getThumbnailCkfileOid() { return thumbnailCkfileOid; }
+    public void setThumbnailCkfileOid(String thumbnailCkfileOid) { this.thumbnailCkfileOid = thumbnailCkfileOid; }
+
+    public String getEcadSchematicOid() { return ecadSchematicOid; }
+    public void setEcadSchematicOid(String ecadSchematicOid) { this.ecadSchematicOid = ecadSchematicOid; }
 
     public String getCadName() { return cadName; }
     public void setCadName(String cadName) { this.cadName = cadName; }

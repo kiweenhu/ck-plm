@@ -12,12 +12,11 @@
       <template #title>
         <div class="license-card-title">
           <span>授权概览</span>
-          <a-input-search
+          <a-select
             v-model:value="productCode"
             class="license-product-search"
-            placeholder="产品码，默认 CREO_INTEGRATION"
-            allow-clear
-            @search="loadAll"
+            :options="productOptions"
+            @change="loadAll"
           />
           <a-button size="small" @click="loadAll"><ReloadOutlined /> 刷新</a-button>
         </div>
@@ -30,7 +29,13 @@
               <div class="license-stat-label">授权状态</div>
               <div class="license-stat-value">
                 <a-tag :color="statusData?.licensed ? 'green' : 'red'">
-                  {{ statusData?.licensed ? '已授权' : '未授权 / 无记录' }}
+                  {{
+                    statusData?.licensed
+                      ? (productCode === ALL_PRODUCT && statusData?.licensedProducts > 1
+                        ? `已授权（${statusData.licensedProducts} 个产品）`
+                        : '已授权')
+                      : '未授权 / 无记录'
+                  }}
                 </a-tag>
               </div>
             </a-card>
@@ -113,7 +118,9 @@
       <template #title>
         <div class="license-card-title">
           <span>活跃会话</span>
-          <span class="license-muted">客户端占用中的 License 会话</span>
+          <span class="license-muted">
+            {{ productCode === ALL_PRODUCT ? '全部产品' : productCode }} · 客户端占用中的 License 会话
+          </span>
         </div>
       </template>
       <a-table
@@ -191,7 +198,7 @@
  * 企业组织 → 授权信息。
  * 展示当前租户的网络 License 授权、席位占用与活跃会话；管理员可维护授权记录。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import {
@@ -199,13 +206,25 @@ import {
   parseLicenseKey, saveLicenseEntitlement,
 } from '@/api'
 
-const DEFAULT_PRODUCT = 'CREO_INTEGRATION'
+/** 概览默认汇总全部已授权产品：企业可能同时购买 CREO / Cadence / SW 等多种工具 */
+const ALL_PRODUCT = 'ALL'
 
-const productCode = ref(DEFAULT_PRODUCT)
+const productCode = ref(ALL_PRODUCT)
 const loading = ref(false)
 const statusData = ref(null)
 const entitlements = ref([])
 const sessions = ref([])
+
+/** 产品范围选项：全部 + 授权清单里实际存在的产品码 */
+const productOptions = computed(() => {
+  const codes = [...new Set((entitlements.value || [])
+    .map(e => e.productCode)
+    .filter(Boolean))]
+  return [
+    { value: ALL_PRODUCT, label: '全部产品' },
+    ...codes.map(code => ({ value: code, label: code })),
+  ]
+})
 
 const entitlementColumns = [
   { title: '产品码', dataIndex: 'productCode', key: 'productCode', width: 160 },
@@ -246,7 +265,7 @@ function licenseStatusColor(status) {
 
 async function loadAll() {
   loading.value = true
-  const code = (productCode.value || '').trim() || DEFAULT_PRODUCT
+  const code = (productCode.value || '').trim() || ALL_PRODUCT
   productCode.value = code
   try {
     const [statusRes, entitlementRes, sessionRes] = await Promise.all([

@@ -359,7 +359,15 @@ public class BomLinksServiceImpl implements BomLinksService {
         node.setQuantity(link.getQuantity());
         node.setUnit(link.getUnit());
         node.setLineNumber(link.getLineNumber());
+        node.setReference(link.getReference());
+        node.setSource(link.getSource());
         node.setUnitCost(link.getUnitCost());
+
+        // 子件主对象的最新迭代：既用于兜底解析引用，也用于判断检出状态。
+        // 检出会新建 iteration+1 的工作副本（checked_out=true、latest=true），而 BOM 行上的
+        // childIterationOid 仍指向检出前的旧迭代——只看 BOM 行引用就会漏掉锁、并把右侧误判为只读。
+        PartIteration childLatest = link.getChildPartOid() == null
+                ? null : partService.findLatestIteration(link.getChildPartOid());
 
         // 解析子件的 latest iteration oid：优先精确引用，其次解析缓存，最后查最新迭代
         String childIterOid = link.getChildIterationOid();
@@ -367,10 +375,7 @@ public class BomLinksServiceImpl implements BomLinksService {
             childIterOid = link.getResolvedIterationOid();
         }
         if (childIterOid == null || childIterOid.isEmpty()) {
-            PartIteration latest = partService.findLatestIteration(link.getChildPartOid());
-            if (latest != null) {
-                childIterOid = latest.getOid();
-            }
+            childIterOid = childLatest == null ? null : childLatest.getOid();
         }
         node.setChildLatestIterationOid(childIterOid);
 
@@ -381,16 +386,19 @@ public class BomLinksServiceImpl implements BomLinksService {
             node.setChildPartNumber(childPart.getNumber());
         }
 
-        // 附加子件迭代信息（版本/视图/状态/检出）
+        // 附加子件迭代信息：版本/视图/状态按 BOM 行引用的迭代展示，
+        // 检出状态按"子件是否有检出中的工作副本"判定（与 Part 详情页头部口径一致）。
         if (childIterOid != null && !childIterOid.isEmpty()) {
             PartIteration iter = partService.findIterationByOid(childIterOid);
             if (iter != null) {
                 node.setChildVersion(iter.getDisplayVersion());
                 node.setChildView(iter.getView() != null ? iter.getView().getCode() : null);
                 node.setChildStatus(iter.getStatus() != null ? iter.getStatus().getCode() : null);
-                node.setChildCheckedOut(iter.isCheckedOut());
-                node.setChildCheckedOutBy(iter.getCheckedOutBy());
             }
+            PartIteration checkoutIter = childLatest != null && childLatest.isCheckedOut()
+                    ? childLatest : iter;
+            node.setChildCheckedOut(checkoutIter != null && checkoutIter.isCheckedOut());
+            node.setChildCheckedOutBy(checkoutIter == null ? null : checkoutIter.getCheckedOutBy());
 
             // 防环：仅阻止当前路径上重复出现的迭代（环），允许不同分支重复展开
             if (pathVisited.add(childIterOid)) {

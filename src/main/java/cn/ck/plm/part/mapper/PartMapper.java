@@ -25,6 +25,12 @@ public interface PartMapper {
 
     Part selectByOid(String oid);
 
+    /**
+     * 按类型 + 名称精确查一条（ECAD BOM 同步用：BOM 的 Part 列即电子元器件名称）。
+     * 租户条件由拦截器追加；同名多条时取最早创建的一条。
+     */
+    Part selectByTypeAndName(@Param("typeDefinitionCode") String typeDefinitionCode, @Param("name") String name);
+
     List<Part> selectByContainerOid(String containerOid);
 
     /** 按所属容器 + 关键字（名称/编码）模糊查询，keyword 为空时返回容器下全部 */

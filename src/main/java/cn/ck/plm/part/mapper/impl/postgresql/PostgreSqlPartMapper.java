@@ -63,6 +63,13 @@ public interface PostgreSqlPartMapper extends PartMapper {
     List<Part> selectByContainerOid(@Param("containerOid") String containerOid);
 
     @Override
+    @Select(SELECT_COLUMNS + "WHERE type_definition_code = #{typeDefinitionCode} AND name = #{name} " +
+            "ORDER BY created_at ASC LIMIT 1")
+    @ResultMap("partResult")
+    Part selectByTypeAndName(@Param("typeDefinitionCode") String typeDefinitionCode,
+                             @Param("name") String name);
+
+    @Override
     @Select("<script>" +
             "SELECT oid, name, number, description, type_definition_code, " +
             "container_oid, container_type, folder_oid, stage_oid, cls_oid, " +

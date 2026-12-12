@@ -1201,7 +1201,8 @@ CREATE TABLE IF NOT EXISTS ck_design_instance (
     oid           CHAR(36)    PRIMARY KEY,
     design_oid    CHAR(36)    NOT NULL,
     design_type   VARCHAR(30) NOT NULL,
-    reference     VARCHAR(50),
+    -- 位号：官方 BOM 按料号合并后这里是 "C2,C3,C9" 多值串，故与 ck_bom_links 同宽
+    reference     VARCHAR(1000),
     component_oid CHAR(36),
     footprint_oid CHAR(36),
     symbol_oid    CHAR(36),
@@ -1216,6 +1217,8 @@ CREATE TABLE IF NOT EXISTS ck_design_instance (
 CREATE INDEX IF NOT EXISTS idx_dins_design ON ck_design_instance(design_oid);
 CREATE INDEX IF NOT EXISTS idx_dins_component ON ck_design_instance(component_oid);
 CREATE INDEX IF NOT EXISTS idx_dins_footprint ON ck_design_instance(footprint_oid);
+-- 存量库放宽位号宽度（幂等）：官方 BOM 合并后是 "C2,C3,C9" 多值串
+ALTER TABLE ck_design_instance ALTER COLUMN reference TYPE VARCHAR(1000);
 
 -- 电子域（域实例，供设计项目引用）——注意与"业务域" ck_business_domain 的分工：
 --   ck_business_domain = 类型体系的业务划分（域标签）；ck_ecad_domain = 电子设计域的实例。
@@ -1315,6 +1318,8 @@ CREATE TABLE IF NOT EXISTS ck_ecad_schematic (
     eda_tool              VARCHAR(100) NOT NULL DEFAULT 'Cadence OrCAD Capture',
     file_format           VARCHAR(20)  NOT NULL DEFAULT 'DSN',
     latest_iteration_oid  CHAR(36),
+    folder_oid            CHAR(36),
+    thumbnail_ckfile_oid  CHAR(36),
     tenant_oid            CHAR(36),
     creator               VARCHAR(100),
     created_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1325,6 +1330,15 @@ CREATE TABLE IF NOT EXISTS ck_ecad_schematic (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_ecad_schematic_number ON ck_ecad_schematic(number);
 CREATE INDEX IF NOT EXISTS idx_ecadsch_project ON ck_ecad_schematic(project_oid);
+ALTER TABLE ck_ecad_schematic ADD COLUMN IF NOT EXISTS folder_oid CHAR(36);
+ALTER TABLE ck_ecad_schematic ADD COLUMN IF NOT EXISTS thumbnail_ckfile_oid CHAR(36);
+-- 原理图 → 工程数据（SCHEMATIC）关联（2026-12-11 新增）。
+-- 背景：SCHEMATIC 在类型树里是挂在 ENG_DOCUMENT 下的软类型，交付件绑定、变更/问题对象、
+-- CAD 可视化等平台能力都只认 ck_eng_document；而 ECAD 原理图此前只写 ck_ecad_schematic，
+-- 于是"检入了却查不到对象"。两份数据的分工：ck_ecad_* 保留电子设计数据（.DSN、BOM 快照、
+-- 设计实例），ck_eng_document 提供编号/版本/生命周期/容器归属等平台语义，由检入链路幂等同步。
+ALTER TABLE ck_ecad_schematic ADD COLUMN IF NOT EXISTS eng_document_oid CHAR(36);
+CREATE INDEX IF NOT EXISTS idx_ecadsch_engdoc ON ck_ecad_schematic(eng_document_oid);
 
 CREATE TABLE IF NOT EXISTS ck_ecad_schematic_iteration (
     oid                  CHAR(36)     PRIMARY KEY,
@@ -1343,6 +1357,9 @@ CREATE TABLE IF NOT EXISTS ck_ecad_schematic_iteration (
     sheet_count          INTEGER,
     component_count      INTEGER,
     bom_json             JSONB,
+    -- 占位迭代：对象创建时预置的 A.1，尚未承载任何检入内容。
+    -- 首次检出直接复用它（不再派生 A.2），否则新增原理图的第一个发布版本会变成 A.2。
+    placeholder          BOOLEAN      NOT NULL DEFAULT FALSE,
     tenant_oid           CHAR(36),
     creator              VARCHAR(100),
     created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1355,6 +1372,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_ecadschit_version
     ON ck_ecad_schematic_iteration(master_oid, revision, iteration);
 CREATE INDEX IF NOT EXISTS idx_ecadschit_master ON ck_ecad_schematic_iteration(master_oid);
 CREATE INDEX IF NOT EXISTS idx_ecadschit_coby ON ck_ecad_schematic_iteration(checked_out_by);
+-- 原理图迭代 ↔ 工程数据迭代（1:1，见 ck_ecad_schematic.eng_document_oid 的说明）
+ALTER TABLE ck_ecad_schematic_iteration ADD COLUMN IF NOT EXISTS eng_iteration_oid CHAR(36);
+CREATE INDEX IF NOT EXISTS idx_ecadschit_engiter ON ck_ecad_schematic_iteration(eng_iteration_oid);
+-- 存量库补列（幂等）：占位迭代标记
+ALTER TABLE ck_ecad_schematic_iteration ADD COLUMN IF NOT EXISTS placeholder BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- BOM 同步日志（Capture BOM 同步的差异留痕，diff_json 存当次增/删/改清单）
 CREATE TABLE IF NOT EXISTS ck_ecad_bom_sync_log (
@@ -1373,6 +1395,49 @@ CREATE TABLE IF NOT EXISTS ck_ecad_bom_sync_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ecadsynlog_schematic ON ck_ecad_bom_sync_log(schematic_oid);
+
+-- ==================== ECAD 原理图在线浏览（内联 SVG 的 HTML 页） ====================
+-- 与 ck_cad_visualization / ck_drawing_visualization 同一套思路：本表只记编排与引用，
+-- 每页 HTML 作为独立 ck_file 落在 cad/ 目录，复用既有下载、权限与清理通道。
+-- 不复用那两张表的原因：它们挂在 eng_doc_iteration_oid 上，且产物是固定几列，
+-- 而一份 DSN 会有多张原理图，页数不固定，需要一对多的页子表。
+CREATE TABLE IF NOT EXISTS ck_ecad_visualization (
+    oid                  CHAR(36)    PRIMARY KEY,
+    tenant_oid           CHAR(36),
+    schematic_oid        CHAR(36)    NOT NULL,
+    iteration_oid        CHAR(36)    NOT NULL,
+    source_sha1          VARCHAR(40),
+    status               VARCHAR(24) NOT NULL DEFAULT 'SUCCESS',
+    entry_ckfile_oid     CHAR(36),
+    sheet_count          INTEGER     NOT NULL DEFAULT 0,
+    generator_version    VARCHAR(32),
+    error_message        TEXT,
+    creator              VARCHAR(100),
+    created_at           TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater              VARCHAR(100),
+    updated_at           TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 一次迭代只保留一份浏览产物：重复触发只会覆盖，不会堆历史
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ecadvis_iteration ON ck_ecad_visualization(iteration_oid);
+CREATE INDEX IF NOT EXISTS idx_ecadvis_schematic ON ck_ecad_visualization(schematic_oid);
+
+CREATE TABLE IF NOT EXISTS ck_ecad_visualization_page (
+    oid               CHAR(36)     PRIMARY KEY,
+    visualization_oid CHAR(36)     NOT NULL,
+    sheet_index       INTEGER      NOT NULL,
+    sheet_name        VARCHAR(200),
+    ckfile_oid        CHAR(36)     NOT NULL,
+    file_name         VARCHAR(200),
+    file_size         BIGINT,
+    tenant_oid        CHAR(36),
+    created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ecadvispage_order
+    ON ck_ecad_visualization_page(visualization_oid, sheet_index);
+CREATE INDEX IF NOT EXISTS idx_ecadvispage_vis
+    ON ck_ecad_visualization_page(visualization_oid);
 
 -- ==================== 元器件 ↔ 封装 / 图符 关联表 ====================
 CREATE TABLE IF NOT EXISTS ck_component_footprint_link (
@@ -2126,6 +2191,18 @@ CREATE TABLE IF NOT EXISTS ck_file (
     updated_at         TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- ==================== 文件缩略图缓存 ====================
+-- 源文件 → 已渲染的缩略图（当前用于 PDF 首页：检入上传的原理图导出件）。
+-- 一份源文件只渲染一次，多个对象/迭代引用同一文件时共用同一张缩略图。
+CREATE TABLE IF NOT EXISTS ck_file_thumbnail (
+    source_ckfile_oid    CHAR(36)  PRIMARY KEY REFERENCES ck_file(oid) ON DELETE CASCADE,
+    thumbnail_ckfile_oid CHAR(36)  NOT NULL REFERENCES ck_file(oid) ON DELETE CASCADE,
+    width                INT,
+    height               INT,
+    tenant_oid           CHAR(36),
+    created_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- ==================== 附件存储实体 (CKAttachment) ====================
 -- 通用附件实体，通过 owner_oid 关联其所属业务对象（可被 DocumentIteration、Part、CR 等多种实体复用），1:N
 CREATE TABLE IF NOT EXISTS ck_attachment (
@@ -2824,6 +2901,11 @@ CREATE TABLE IF NOT EXISTS ck_bom_links (
     unit                  VARCHAR(50),
     line_number           INTEGER,
     unit_cost             DOUBLE PRECISION,
+    -- 位号串（如 "C2,C3,C9"）：ECAD 原理图 BOM 同步时按行写入，普通 BOM 行为空。
+    -- 官方 BOM 按料号合并后一个位号串可能很长（几十上百个参考位号），宽度取 1000
+    reference             VARCHAR(1000),
+    -- 行来源：MANUAL（手工）/ ECAD（原理图同步，重同步时整组替换）
+    source                VARCHAR(20)  NOT NULL DEFAULT 'MANUAL',
     tenant_oid            CHAR(36),
     creator               VARCHAR(100),
     created_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -2841,6 +2923,10 @@ CREATE INDEX IF NOT EXISTS idx_bom_links_child_iteration  ON ck_bom_links(child_
 CREATE INDEX IF NOT EXISTS idx_bom_links_resolved         ON ck_bom_links(resolved_iteration_oid);
 CREATE INDEX IF NOT EXISTS idx_bom_links_tenant           ON ck_bom_links(tenant_oid);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_bom_links_line       ON ck_bom_links(parent_iteration_oid, line_number);
+-- 存量库补列（幂等）：位号与来源，供 ECAD 原理图 BOM 整组重同步
+ALTER TABLE ck_bom_links ADD COLUMN IF NOT EXISTS reference VARCHAR(1000);
+ALTER TABLE ck_bom_links ALTER COLUMN reference TYPE VARCHAR(1000);
+ALTER TABLE ck_bom_links ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'MANUAL';
 
 -- ==================== BOM 快照 (BomSnapshot) ====================
 -- 用户手动创建、可命名、可对比的 BOM 快照：把某一时刻父件迭代的顶层 BOM 行（子件清单）定格。

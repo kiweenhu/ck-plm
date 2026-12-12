@@ -16,7 +16,7 @@
       <a-tag v-if="requiredType" color="purple">{{ requiredType }}</a-tag>
       <a-tag v-else-if="requiredHost" color="purple">{{ hostLabel(requiredHost) }}</a-tag>
       <span v-else style="color:#8c8c8c;font-size:13px">不限</span>
-      <span class="dam-hint-sub">（来自模板 objectType / bindMode；类别不符会被服务端拒绝）</span>
+      <span class="dam-hint-sub">（类别来自模板 objectType / bindMode；候选仅限本系列 / 型号及其下级，类别不符会被服务端拒绝）</span>
     </div>
 
     <!-- 已关联 -->
@@ -80,9 +80,8 @@
             <a-tag size="small">{{ typeLabel(c.typeCode) }}</a-tag>
             <code class="dam-code">{{ c.code }}</code>
             <span class="dam-name" :title="c.name">{{ c.name }}</span>
-            <span v-if="c.containerOid === ownerOid" class="dam-self">本型号</span>
-            <span v-else class="dam-other" :title="c.containerOid">其它容器</span>
-            <!-- 候选里不会出现"已关联（无论本交付件还是别人）"的对象，所以只有「关联」一种状态 -->
+            <!-- 候选已按「本系列 / 型号及其下级」过滤，不再标 本型号 / 其它容器；
+                 已关联列表保留该标注，用于回显历史跨容器关联 -->
             <a-button
               type="link"
               size="small"
@@ -191,12 +190,12 @@ const requiredHost = computed(() => {
 })
 
 const searchPlaceholder = computed(() =>
-  '搜索 编码 / 名称（跨容器可搜：资源库、其它型号的对象也能引用）'
+  '搜索 编码 / 名称（仅本系列 / 型号及其下级）'
 )
 const emptyHint = computed(() => {
-  if (keyword.value) return '没有匹配的产出物（已关联到其它交付件的对象不在此列）'
-  if (requiredType.value) return `暂无「${requiredType.value}」类型的对象（先在对应库里创建，再回来关联）`
-  return '暂无可关联的产出物（已关联到其它交付件的对象不在此列）'
+  if (keyword.value) return '本系列 / 型号下没有匹配的产出物（已关联到其它交付件的对象不在此列）'
+  if (requiredType.value) return `本系列 / 型号内暂无「${requiredType.value}」类型的对象（先在对应库里创建，再回来关联）`
+  return '本系列 / 型号内暂无可关联的产出物（已关联到其它交付件的对象不在此列）'
 })
 
 function hostLabel(t) {

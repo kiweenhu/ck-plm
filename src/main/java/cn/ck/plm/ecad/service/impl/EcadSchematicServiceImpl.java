@@ -35,6 +35,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -68,6 +69,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
     private final FileStorageService fileStorage;
     private final CKFileService ckFileService;
     private final ObjectMapper objectMapper;
+    private final EcadEngDocSync engDocSync;
 
     public EcadSchematicServiceImpl(EcadSchematicMapper schematicMapper,
                                     EcadSchematicIterationMapper iterationMapper,
@@ -76,7 +78,8 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
                                     NumberService numberService,
                                     FileStorageService fileStorage,
                                     CKFileService ckFileService,
-                                    ObjectMapper objectMapper) {
+                                    ObjectMapper objectMapper,
+                                    EcadEngDocSync engDocSync) {
         this.schematicMapper = schematicMapper;
         this.iterationMapper = iterationMapper;
         this.instanceMapper = instanceMapper;
@@ -85,6 +88,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         this.fileStorage = fileStorage;
         this.ckFileService = ckFileService;
         this.objectMapper = objectMapper;
+        this.engDocSync = engDocSync;
     }
 
     // ==================== 主数据 ====================
@@ -119,6 +123,8 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         first.setRevision("A");
         first.setIteration(1);
         first.setLatest(true);
+        // 占位迭代：还没有任何检入内容，首次检出直接复用它（避免首个发布版本变成 A.2）
+        first.setPlaceholder(true);
         first.setTenantOid(schematic.getTenantOid());
         first.setCreator(user);
         first.setCreatedAt(now);
@@ -128,6 +134,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
 
         schematic.setLatestIterationOid(first.getOid());
         schematicMapper.update(schematic);
+        engDocSync.sync(schematic, user);
         return schematic;
     }
 
@@ -160,6 +167,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         existing.setUpdater(user);
         existing.setUpdatedAt(LocalDateTime.now());
         schematicMapper.update(existing);
+        engDocSync.sync(existing, user);
         return existing;
     }
 
@@ -176,7 +184,23 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
                     + (latest.getCheckedOutComment() != null ? latest.getCheckedOutComment() : "无"));
         }
 
-        // 1. 源版本 latest → false
+        // 1. 占位迭代（创建时预置的 A.1，从未承载内容）直接复用：
+        //    否则首次检出会派生 A.2，新增原理图的第一个发布版本就成了 A.2
+        if (latest.isPlaceholder()) {
+            LocalDateTime now = LocalDateTime.now();
+            latest.setCheckedOut(true);
+            latest.setCheckedOutBy(user);
+            latest.setCheckedOutComment(comment);
+            latest.setUpdater(user);
+            latest.setUpdatedAt(now);
+            iterationMapper.update(latest);
+            engDocSync.sync(findByOid(masterOid), user);
+            log.info("原理图检出成功（复用占位迭代）: masterOid={}, {}.{}, user={}",
+                    masterOid, latest.getRevision(), latest.getIteration(), user);
+            return latest;
+        }
+
+        // 2. 源版本 latest → false
         latest.setLatest(false);
         iterationMapper.update(latest);
 
@@ -204,6 +228,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         iterationMapper.insert(copy);
 
         touchMasterLatest(masterOid, copy.getOid(), user);
+        engDocSync.sync(findByOid(masterOid), user);
         log.info("原理图检出成功: masterOid={}, {}.{} -> {}.{}, user={}", masterOid,
                 latest.getRevision(), latest.getIteration(), copy.getRevision(), copy.getIteration(), user);
         return copy;
@@ -218,10 +243,13 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         checkedOut.setCheckedOut(false);
         checkedOut.setCheckedOutBy(null);
         checkedOut.setCheckedOutComment(null);
+        // 占位迭代一旦检入就是正式发布的 A.1，后续检出按正常规则派生 A.2
+        checkedOut.setPlaceholder(false);
         checkedOut.setUpdatedAt(LocalDateTime.now());
         checkedOut.setUpdater(user);
         iterationMapper.update(checkedOut);
 
+        engDocSync.sync(findByOid(masterOid), user);
         log.info("原理图检入成功: masterOid={}, version={}.{}, user={}", masterOid,
                 checkedOut.getRevision(), checkedOut.getIteration(), user);
         return checkedOut;
@@ -233,11 +261,25 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         findByOid(masterOid);
         EcadSchematicIteration checkedOut = requireCheckedOut(masterOid, user);
 
+        // 占位迭代（A.1）没有派生源，取消检出只还原检出状态，不能删除这条唯一版本
+        if (checkedOut.isPlaceholder() && checkedOut.getDerivedFromOid() == null) {
+            checkedOut.setCheckedOut(false);
+            checkedOut.setCheckedOutBy(null);
+            checkedOut.setCheckedOutComment(null);
+            checkedOut.setUpdater(user);
+            checkedOut.setUpdatedAt(LocalDateTime.now());
+            iterationMapper.update(checkedOut);
+            engDocSync.sync(findByOid(masterOid), user);
+            log.info("原理图取消检出成功（占位迭代）: masterOid={}, user={}", masterOid, user);
+            return;
+        }
+
         EcadSchematicIteration source = checkedOut.getDerivedFromOid() != null
                 ? iterationMapper.selectByOid(checkedOut.getDerivedFromOid()) : null;
 
-        // 1. 删除派生副本
+        // 1. 删除派生副本（及其工程数据镜像）
         iterationMapper.deleteByOid(checkedOut.getOid());
+        engDocSync.dropIteration(checkedOut.getEngIterationOid());
 
         // 2. 恢复源版本
         if (source != null) {
@@ -246,6 +288,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
             touchMasterLatest(masterOid, source.getOid(), user);
         }
         log.info("原理图取消检出成功: masterOid={}, user={}", masterOid, user);
+        engDocSync.sync(findByOid(masterOid), user);
     }
 
     @Override
@@ -279,6 +322,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         iterationMapper.update(latest);
         iterationMapper.insert(next);
         touchMasterLatest(masterOid, next.getOid(), user);
+        engDocSync.sync(findByOid(masterOid), user);
 
         log.info("原理图新建大版本: masterOid={}, {} -> {}, user={}", masterOid,
                 latest.getRevision(), next.getRevision(), user);
@@ -303,10 +347,13 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
     public EcadSchematicIteration uploadDsn(String masterOid, MultipartFile file,
                                             Integer sheetCount, Integer componentCount,
                                             String user) throws IOException {
-        findByOid(masterOid);
+        EcadSchematic schematic = findByOid(masterOid);
         EcadSchematicIteration iteration = requireCheckedOut(masterOid, user);
 
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "design.dsn";
+        // 摘要必须随上传一起写入：插件端用 /api/ckfiles/digests 对比本地与服务端，
+        // 缺摘要时状态会永远停在「已修改(无法比对)」，检入成功后也不刷新。
+        String digest = sha256Of(file);
         FileStorageService.StoredFile stored = fileStorage.store(
                 file.getInputStream(), originalName, FileStorageService.FileCategory.CAD,
                 TenantContext.get());
@@ -319,6 +366,7 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         ckFile.setFileSize(stored.getFileSize());
         ckFile.setStoragePath(stored.getStoragePath());
         ckFile.setMimeType("application/octet-stream");
+        ckFile.setDigest(digest);
         ckFile.setTenantOid(TenantContext.get());
         ckFile.setCreator(user);
         ckFile.setUpdater(user);
@@ -330,7 +378,38 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
         iteration.setUpdater(user);
         iteration.setUpdatedAt(LocalDateTime.now());
         iterationMapper.update(iteration);
+
+        // 名称取文件名（去掉 .DSN 扩展名），不用 .DSN 内部的原理图设计名 ——
+        // Capture 的设计名常是 SCHEMATIC1 之类的默认值，对用户没有辨识度。
+        // 例外：文件名恰好等于编号，是插件工作区按编号保存的检出副本（如 SCHEMATIC1.dsn），
+        // 不能拿它把已经正确的名称改回编号。
+        String fileName = nameFromFileName(originalName);
+        if (fileName != null && !fileName.isBlank()
+                && !fileName.equals(schematic.getNumber())
+                && !fileName.equals(schematic.getName())) {
+            schematic.setName(fileName);
+            schematic.setUpdater(user);
+            schematic.setUpdatedAt(LocalDateTime.now());
+            schematicMapper.update(schematic);
+        }
+        engDocSync.sync(schematic, user);
         return iteration;
+    }
+
+    /** 由上传文件名得到原理图名称：取最后一段路径、去掉 .DSN 扩展名 */
+    public static String nameFromFileName(String originalName) {
+        if (originalName == null) {
+            return null;
+        }
+        String name = originalName.trim();
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        if (name.toLowerCase(Locale.ROOT).endsWith(".dsn")) {
+            name = name.substring(0, name.length() - 4).trim();
+        }
+        return name;
     }
 
     // ==================== BOM 同步 ====================
@@ -463,7 +542,8 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
     private EcadSchematicIteration requireCheckedOut(String masterOid, String user) {
         EcadSchematicIteration checkedOut = null;
         for (EcadSchematicIteration iter : iterationMapper.selectByMasterOid(masterOid)) {
-            if (iter.isCheckedOut() && iter.isLatest() && iter.getDerivedFromOid() != null) {
+            if (iter.isCheckedOut() && iter.isLatest()
+                    && (iter.getDerivedFromOid() != null || iter.isPlaceholder())) {
                 checkedOut = iter;
             }
         }
@@ -499,12 +579,18 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
 
     private String generateNumber() {
         try {
+            // 先判存在再生成：generate 是 @Transactional，规则缺失时抛异常会在外层事务里
+            // 留下 rollback-only 标记（即使这里 catch 住，提交时仍会 UnexpectedRollbackException）
+            if (!numberService.exists(NUMBER_RULE)) {
+                log.debug("编号规则 {} 未配置，回退默认编号", NUMBER_RULE);
+                return "SCH-" + System.currentTimeMillis();
+            }
             String number = numberService.generate(NUMBER_RULE);
             if (number != null && !number.isBlank()) {
                 return number;
             }
         } catch (Exception e) {
-            log.debug("编号规则 {} 未配置，回退默认编号: {}", NUMBER_RULE, e.getMessage());
+            log.debug("编号规则 {} 生成失败，回退默认编号: {}", NUMBER_RULE, e.getMessage());
         }
         return "SCH-" + System.currentTimeMillis();
     }
@@ -540,6 +626,26 @@ public class EcadSchematicServiceImpl implements EcadSchematicService {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {
             log.warn("JSON 序列化失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 计算上传文件的 SHA-256（64 位小写 hex）；失败返回 null，不阻断上传 */
+    private static String sha256Of(MultipartFile file) {
+        try (java.io.InputStream in = file.getInputStream()) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xf, 16));
+                sb.append(Character.forDigit(b & 0xf, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("计算 .DSN SHA-256 失败: {}", e.getMessage());
             return null;
         }
     }

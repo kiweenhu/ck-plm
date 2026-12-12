@@ -218,9 +218,26 @@ public class DefaultNumberService implements NumberService {
             log.debug("类型 {} 未绑定编码规则", typeCode);
             return null;
         }
-        String number = generate(link.getNumberRuleCode());
+        String ruleCode = link.getNumberRuleCode();
+        // 先预校验再生成：generate 是 @Transactional，规则缺失 / 禁用 / 无段定义时抛异常会把外层
+        // 事务标成 rollback-only —— 调用方即使 catch 住，提交时仍会 UnexpectedRollbackException
+        // （ECAD 原理图创建 500 就是这类）。规则本身不可用时直接返回 null，让对象走兜底编号。
+        Number rule = findByCode(ruleCode);
+        if (rule == null) {
+            log.warn("类型 {} 绑定的编码规则 {} 不存在，跳过自动编号", typeCode, ruleCode);
+            return null;
+        }
+        if (Boolean.FALSE.equals(rule.getEnabled())) {
+            log.warn("类型 {} 绑定的编码规则 {} 已禁用，跳过自动编号", typeCode, ruleCode);
+            return null;
+        }
+        if (rule.getSegments() == null || rule.getSegments().isEmpty()) {
+            log.warn("类型 {} 绑定的编码规则 {} 未定义段，跳过自动编号", typeCode, ruleCode);
+            return null;
+        }
+        String number = generate(ruleCode);
         log.info("自动生成编号: typeCode={}, ruleCode={}, number={}",
-                typeCode, link.getNumberRuleCode(), number);
+                typeCode, ruleCode, number);
         return number;
     }
 
@@ -257,7 +274,10 @@ public class DefaultNumberService implements NumberService {
             if ("SERIAL".equals(seg.getSegmentType())) {
                 if (seg.getSerialStart() == null) seg.setSerialStart(1);
                 if (seg.getSerialLength() == null) seg.setSerialLength(4);
-                if (seg.getCurrentValue() == null) seg.setCurrentValue(seg.getSerialStart());
+                // current_value 的口径是"已发出的最后一个号"（generate 先递增再取用），
+                // 所以新规则要落在 起始值-1：起始值 1 的首个编号就是 …0001，与预览一致。
+                // 早前直接写起始值，首号会跳过 1（新建规则第一次生成得 …0002）。
+                if (seg.getCurrentValue() == null) seg.setCurrentValue(seg.getSerialStart() - 1);
             }
         }
         segmentMapper.batchInsert(segments);

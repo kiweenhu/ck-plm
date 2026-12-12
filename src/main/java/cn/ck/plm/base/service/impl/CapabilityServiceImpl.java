@@ -43,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>修复：读账本前做一次<b>幂等自愈</b> —— 对"已选 IPD 行业（devMethodCode=IPD / industryPackCode
  * 指向 smart-hardware-ipd）"且账本缺行的租户，按 IPD 包 {@code capabilities.json} 补写
  * （仅平台已实现、默认开启的能力）。同样尊重管理员手动关闭：账本已有行（enabled=false）不覆盖。
- * 每个租户只尝试一次，避免每次读能力都全量比对。
+ * 每个租户串行自愈一次；失败或条件未就绪不占位，下次读可重试。
  */
 @Service
 public class CapabilityServiceImpl implements CapabilityService {
@@ -57,8 +57,14 @@ public class CapabilityServiceImpl implements CapabilityService {
     private final TenantMapper tenantMapper;
     private final IndustryPackLoader packLoader;
 
-    /** 已尝试过自愈的租户，避免每次 /api/capabilities 都重复比对 */
-    private final Set<String> selfHealedTenants = ConcurrentHashMap.newKeySet();
+    /**
+     * 已成功自愈过的租户 → Boolean.TRUE。
+     * <p>用 computeIfAbsent 而不是"先 add 占位再补写"：同一租户的并发 /api/capabilities
+     * 必须等同一次自愈真正写完账本再往下读，否则先放行的请求会读到补行前的旧账本。
+     * 前端只要拿到非空列表就当成功并停止重试，就会出现「交付件 / 整机视图」整批消失、
+     * 必须 F5 才出现。失败 / 条件未就绪时不写映射，下次请求还能重试。
+     */
+    private final ConcurrentHashMap<String, Boolean> selfHealedTenants = new ConcurrentHashMap<>();
 
     public CapabilityServiceImpl(TenantCapabilityMapper capabilityMapper,
                                  TenantMapper tenantMapper,
@@ -77,30 +83,33 @@ public class CapabilityServiceImpl implements CapabilityService {
 
     /**
      * 对已选 IPD 行业的租户补齐遗漏的能力账本行。幂等、只补缺失、不覆盖已有行。
-     * 任何异常都只告警不抛出 —— 能力读取不能因为自愈失败而整体失败。
+     * 同一租户的并发请求在这里串行：computeIfAbsent 的映射函数返回后，所有线程才一起
+     * 去 selectByTenant，保证读到的是补写后的账本。
      */
     private void selfHealIpdCapabilities(String tenantOid) {
         if (tenantOid == null || TenantContext.isPlatform(tenantOid)
                 || TenantContext.DEFAULT_TENANT_OID.equals(tenantOid)) {
             return;
         }
+        // 返回 null 表示这次不该/没能完成自愈：computeIfAbsent 不会留下映射，下次请求可重试。
+        selfHealedTenants.computeIfAbsent(tenantOid, oid -> doSelfHeal(oid) ? Boolean.TRUE : null);
+    }
+
+    /** @return  true=已完成检查（含"不是 IPD 租户"这种无需补写的情形）；false=条件未就绪或失败，可重试 */
+    private boolean doSelfHeal(String tenantOid) {
         try {
             Tenant tenant = tenantMapper.selectByOid(tenantOid);
             if (tenant == null || !isIpdTenant(tenant)) {
-                return;
+                return false;
             }
             PackSource source = packLoader.find(IPD_PACK_ID);
             if (source == null) {
                 log.warn("能力自愈：找不到 IPD 行业包 {}，跳过账本补齐", IPD_PACK_ID);
-                return;
+                return false;
             }
             Object node = source.getCapabilities().get("capabilities");
             if (!(node instanceof List)) {
-                return;
-            }
-            // 确认是 IPD 租户且包可用后才占位，避免首次条件未就绪而永久跳过
-            if (!selfHealedTenants.add(tenantOid)) {
-                return;
+                return false;
             }
             int added = 0;
             for (Object element : (List<?>) node) {
@@ -134,8 +143,10 @@ public class CapabilityServiceImpl implements CapabilityService {
             if (added > 0) {
                 log.info("能力自愈：租户 {}（IPD）补齐 {} 项能力到账本", tenantOid, added);
             }
+            return true;
         } catch (Exception e) {
             log.warn("能力自愈：租户 {} 检查 IPD 行业失败 - {}", tenantOid, e.getMessage());
+            return false;
         }
     }
 

@@ -30,6 +30,9 @@ public interface BomLinksMapper {
     /** 按父迭代删除其全部 BOM 行（用于撤销检出时清除检出后版本的 BOM 行） */
     int deleteByParentIterationOid(String parentIterationOid);
 
+    /** 按父迭代 + 来源删除 BOM 行（原理图重同步只替换 ECAD 来源的行，不动手工行） */
+    int deleteByParentIterationAndSource(String parentIterationOid, String source);
+
     BomLinks selectByOid(String oid);
 
     /** 按父部件迭代查询 BOM 行项（按 lineNumber 排序） */

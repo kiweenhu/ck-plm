@@ -36,8 +36,24 @@ public class EcadSchematicIteration extends IterationEntity implements TenantEnt
     /** 最近一次同步的 BOM 快照（JSON 数组：reference/quantity/value/footprint/componentOid） */
     private String bomJson;
 
+    /**
+     * 对应的工程数据迭代 oid（ck_eng_document_iteration，1:1）。
+     *
+     * <p>工程数据迭代承载平台版本链（工程数据检出/检入、交付件与变更可见），
+     * 本迭代同步其版本号、检出状态与主文件；为空表示尚未同步。
+     */
+    private String engIterationOid;
+
     /** 租户 oid */
     private String tenantOid;
+
+    /**
+     * 占位迭代标记：对象创建时预置的 A.1，尚未承载任何检入内容。
+     *
+     * <p>首次检出直接复用它（置为检出中），检入后清掉标记 —— 否则新建原理图的第一个
+     * 发布版本会变成 A.2（A.1 是个永远没人看的空壳）。
+     */
+    private boolean placeholder;
 
     // ==================== Getter / Setter ====================
 
@@ -52,6 +68,12 @@ public class EcadSchematicIteration extends IterationEntity implements TenantEnt
 
     public String getBomJson() { return bomJson; }
     public void setBomJson(String bomJson) { this.bomJson = bomJson; }
+
+    public String getEngIterationOid() { return engIterationOid; }
+    public void setEngIterationOid(String engIterationOid) { this.engIterationOid = engIterationOid; }
+
+    public boolean isPlaceholder() { return placeholder; }
+    public void setPlaceholder(boolean placeholder) { this.placeholder = placeholder; }
 
     @Override
     public String getTenantOid() { return tenantOid; }

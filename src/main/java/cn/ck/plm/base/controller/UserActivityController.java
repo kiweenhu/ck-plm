@@ -9,6 +9,9 @@ import cn.ck.plm.base.mapper.UserActivityMapper;
 import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.iam.entity.Role;
+import cn.ck.plm.iam.entity.User;
+import cn.ck.plm.iam.service.api.UserService;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,9 +25,11 @@ import java.util.*;
 public class UserActivityController {
 
     private final UserActivityMapper activityMapper;
+    private final UserService userService;
 
-    public UserActivityController(UserActivityMapper activityMapper) {
+    public UserActivityController(UserActivityMapper activityMapper, UserService userService) {
         this.activityMapper = activityMapper;
+        this.userService = userService;
     }
 
     /** 记录活动（通用入口，自动提取 IP/UA，自动填充 tenantOid） */
@@ -95,6 +100,11 @@ public class UserActivityController {
             @RequestParam(required = false) String activityType,
             @RequestParam(required = false) String startDate,
             @RequestParam(required = false) String endDate) {
+        // 操作日志包含全租户人员的操作、IP 与 UA，只允许租户管理员查看。
+        // 前端菜单/路由已按角色隐藏，但接口本身也要拦，避免手输 URL 或直接调 API 绕过。
+        if (!isTenantAdmin()) {
+            return ApiResponse.fail(403, "仅租户管理员可查看操作日志");
+        }
         String tenantOid = TenantContext.get();
         int offset = (page - 1) * pageSize;
 
@@ -134,6 +144,21 @@ public class UserActivityController {
         result.put("page", page);
         result.put("pageSize", pageSize);
         return ApiResponse.ok(result);
+    }
+
+    /** 与前端「租户管理员」口径一致：TENANT_ADMIN / ADMIN / PLATFORM_ADMIN */
+    private boolean isTenantAdmin() {
+        String username = UserContext.get();
+        if (username == null || username.isBlank()) return false;
+        User user = userService.findByUsername(username);
+        if (user == null) return false;
+        for (Role role : userService.getUserRoles(user.getOid())) {
+            String code = role.getCode();
+            if ("TENANT_ADMIN".equals(code) || "ADMIN".equals(code) || "PLATFORM_ADMIN".equals(code)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 获取客户端真实 IP */

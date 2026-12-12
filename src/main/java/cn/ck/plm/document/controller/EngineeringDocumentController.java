@@ -237,6 +237,23 @@ public class EngineeringDocumentController {
         }
     }
 
+    /**
+     * 按类型定义编码查询工程数据 VO（含最新迭代 / 检出状态 / 主文件 / 类型名）。
+     *
+     * <p>CAD 插件用它判定「当前设计是否已在服务端」：工程数据是权威身份，
+     * 编号、名称、归属容器、最新版本、检出状态与主文件一次取全，
+     * 不再依赖 ECAD 侧表结构反查。{@code typeDefinitionCode=SCHEMATIC} 即原理图。
+     */
+    @GetMapping("/vo-by-type")
+    public ApiResponse<List<EngineeringDocumentVO>> listVOsByType(
+            @RequestParam String typeDefinitionCode) {
+        try {
+            return ApiResponse.ok(engDocumentService.findVOsByType(typeDefinitionCode));
+        } catch (Exception e) {
+            return ApiResponse.fail(500, "查询工程数据详情失败: " + e.getMessage());
+        }
+    }
+
     /** 查询历史版本（所有子版本），附加主对象 clsOid、实体 IBA 与迭代级分类 IBA 属性值 */
     @GetMapping("/{oid}/iterations")
     public ApiResponse<List<Map<String, Object>>> iterations(@PathVariable String oid) {

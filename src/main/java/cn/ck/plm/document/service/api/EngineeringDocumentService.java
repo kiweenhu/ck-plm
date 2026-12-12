@@ -73,6 +73,14 @@ public interface EngineeringDocumentService extends MasterService {
      */
     List<EngineeringDocumentVO> findVOsByFolder(String folderOid);
 
+    /**
+     * 按类型定义编码查询视图对象（含最新迭代、生命周期、类型名与 CAD 属性）。
+     *
+     * <p>供 CAD 插件做「当前设计是否已在服务端」判定：以工程数据为权威源，
+     * 一次拿全编号 / 名称 / 归属容器 / 最新版本 / 检出状态 / 主文件，避免逐个反查迭代。
+     */
+    List<EngineeringDocumentVO> findVOsByType(String typeDefinitionCode);
+
     /** 按 oid 查询 */
     EngineeringDocument findByOid(String oid);
 

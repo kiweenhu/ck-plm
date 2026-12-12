@@ -42,6 +42,11 @@ import cn.ck.plm.base.entity.TenantEntity;
  */
 public class BomLinks extends WithoutVersionEntity implements TenantEntity {
 
+    /** 行来源：手工维护 */
+    public static final String SOURCE_MANUAL = "MANUAL";
+    /** 行来源：原理图 BOM 自动同步（每次检入整组替换的只有这一类） */
+    public static final String SOURCE_ECAD = "ECAD";
+
     /** 父部件迭代 oid（关联 ck_part_iteration.oid，迭代本身已携带 view） */
     private String parentIterationOid;
 
@@ -65,6 +70,12 @@ public class BomLinks extends WithoutVersionEntity implements TenantEntity {
 
     /** 单位成本（单个子件的基础成本，用于 BOM 成本核算） */
     private Double unitCost;
+
+    /** 位号串（如 "C2,C3,C9"）：ECAD 原理图 BOM 同步时按行写入，普通 BOM 行为空 */
+    private String reference;
+
+    /** 行来源：MANUAL（手工）/ ECAD（原理图同步，重同步时整组替换） */
+    private String source = SOURCE_MANUAL;
 
     /** 租户 oid（引用 ck_tenant.oid） */
     private String tenantOid;
@@ -101,6 +112,12 @@ public class BomLinks extends WithoutVersionEntity implements TenantEntity {
     public Double getUnitCost() { return unitCost; }
     public void setUnitCost(Double unitCost) { this.unitCost = unitCost; }
 
+    public String getReference() { return reference; }
+    public void setReference(String reference) { this.reference = reference; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+
     @Override
     public String getTenantOid() { return tenantOid; }
 
@@ -122,6 +139,8 @@ public class BomLinks extends WithoutVersionEntity implements TenantEntity {
                 + "', quantity=" + quantity
                 + ", unit='" + unit
                 + "', lineNumber=" + lineNumber
-                + ", unitCost=" + unitCost + "}";
+                + ", unitCost=" + unitCost
+                + ", reference='" + reference
+                + "', source='" + source + "'}";
     }
 }

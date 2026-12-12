@@ -315,6 +315,8 @@ const ASSOC_TYPE_COLOR = { OWNER: 'red', CONTENT: 'blue', CONTRIBUTING_IMAGE: 'o
 /** 对象语义的关系类型（与 EPMBuildRule 的 assocType 正交） */
 const LINK_TYPE_LABEL = {
   SYMBOL: '符号', FOOTPRINT: '封装', DATASHEET: 'Datasheet', THREE_D: '三维', ENG_DOCUMENT: '工程数据',
+  // 原理图检入自动建立：原理图 → PCBA 的说明关系；PCB_LAYOUT 为后续布局图预留
+  SCHEMATIC: '关联原理图', PCB_LAYOUT: 'PCBA布局图',
 }
 const engPartColumns = [
   { title: '零件', key: 'part', ellipsis: true },

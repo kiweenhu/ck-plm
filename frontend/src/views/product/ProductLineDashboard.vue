@@ -585,7 +585,7 @@
                         scroll-x="max-content"
                         :columns="docColumns"
                         :data-source="filteredDocuments"
-                        :loading="docLoading"
+                        :loading="docLoading || engDocLoading"
                         :pagination="false"
                         row-key="oid"
                         size="small"
@@ -692,7 +692,7 @@
                       scroll-x="max-content"
                       :columns="mixedColumns"
                       :data-source="filteredMixed"
-                      :loading="docLoading || partLoading"
+                      :loading="docLoading || engDocLoading || partLoading"
                       :pagination="{ pageSize: 10 }"
                       row-key="oid"
                       size="small"
@@ -726,7 +726,31 @@
                         <a-tooltip title="新建功能架构"><a-button v-if="stageManagedObjects.has('FUNCTIONAL') && has('FUNCTIONAL_ARCHITECTURE')" size="small" @click="openCreateFunctional"><BranchesOutlined /></a-button></a-tooltip>
                       </template>
                       <template #bodyCell="{ column, record }">
-                        <template v-if="column.key === 'checkout_status'">
+                        <template v-if="column.key === 'thumb'">
+                          <!-- 没有缩略图时给同尺寸占位，行高与列宽不跳 -->
+                          <!-- 原理图缩略图即 Design View 入口：点开是检入时导出的矢量设计 HTML -->
+                          <a-tooltip :title="record.ecadSchematicOid ? '浏览 Design View（矢量设计图）' : ''">
+                            <div
+                              class="pl-doc-thumb-wrap"
+                              :class="{ 'is-link': !!record.ecadSchematicOid }"
+                              @click="onSchematicThumbClick(record)"
+                            >
+                              <a-image
+                                v-if="record.thumbnailCkfileOid"
+                                :src="ckFileStreamUrl(record.thumbnailCkfileOid)"
+                                :width="36"
+                                :height="36"
+                                :preview="false"
+                                class="pl-doc-thumb"
+                                :alt="record.name || '缩略图'"
+                              />
+                              <div v-else class="pl-doc-thumb-empty">
+                                <PictureOutlined />
+                              </div>
+                            </div>
+                          </a-tooltip>
+                        </template>
+                        <template v-else-if="column.key === 'checkout_status'">
                           <a-tooltip v-if="record.checkedOut" placement="top">
                             <template #title>
                               <div>检出人: {{ record.checkedOutBy || '-' }}</div>
@@ -742,7 +766,7 @@
                         </template>
 
                         <template v-else-if="column.key === 'typeDefinitionName'">
-                          <a-tag :color="record.entityType === 'PART' ? 'geekblue' : 'default'" size="small">
+                          <a-tag :color="record.entityType === 'PART' ? 'geekblue' : record.entityType === 'ENG_DOCUMENT' ? 'cyan' : 'default'" size="small">
                             {{ record.typeDefinitionName || record.typeDefinitionCode || '-' }}
                           </a-tag>
                         </template>
@@ -761,6 +785,8 @@
                             <template #overlay>
                               <a-menu @click="(e) => handleMixedAction(e, record)">
                                 <a-menu-item key="view"><EyeOutlined /> 详情</a-menu-item>
+                                <!-- 原理图：与缩略图点击同一个入口（矢量 Design View 在线浏览） -->
+                                <a-menu-item v-if="record.ecadSchematicOid" key="designview"><FundProjectionScreenOutlined /> 浏览原理图</a-menu-item>
                                 <a-menu-item key="rename"><FormOutlined /> 重命名</a-menu-item>
                                 <a-menu-item v-if="record.entityType === 'PART'" key="saveAs"><CopyOutlined /> 另存为</a-menu-item>
                                 <a-menu-item key="history"><HistoryOutlined /> 查看历史版本</a-menu-item>
@@ -1136,7 +1162,7 @@
         :entity-code="editEntityCode"
         operation-code="update"
         :entity-oid="editEntityOid"
-        :fallback-entity-code="editEntityType === 'DOC' ? 'DOCUMENT' : 'PART'"
+        :fallback-entity-code="editFallbackEntityCode"
         :current-stage-oid="activeStage"
         :stage-options="stageOptions"
         v-model="editForm"
@@ -1151,7 +1177,7 @@
     <!-- 删除弹窗（选择删除范围） -->
     <a-modal
       v-model:visible="deleteModalVisible"
-      :title="`删除${deleteTarget?.entityType === 'PART' ? '零组件' : '文档'}`"
+      :title="`删除${deleteTarget?.entityType === 'PART' ? '零组件' : deleteTarget?.entityType === 'ENG_DOCUMENT' ? '工程数据' : '文档'}`"
       ok-text="确认删除"
       cancel-text="取消"
       :ok-button-props="{ danger: true }"
@@ -1587,6 +1613,8 @@ import { getProductLine, getProductLineChildren, getProductLineStats, getFolderT
          checkoutPart as checkoutPartApi, undoCheckoutPart as undoCheckoutPartApi, checkinPart as checkinPartApi, checkinDocument as checkinDocApi,
          // 工程数据（ENG_DOCUMENT）的检出三兄弟：数模列表的行对象是 EPMDocument，不是 DOCUMENT
          checkoutEngineeringDocument, checkinEngineeringDocument, undoCheckoutEngineeringDocument,
+         getFolderEngineeringDocumentDetails, updateEngineeringDocument, renameEngineeringDocument,
+         deleteEngineeringDocument, deleteEngineeringDocumentLatestIteration, moveEngineeringDocument,
          getStages, getFolderDocumentDetails, getDocumentDownloadUrl, createPart, createFunctional, getTypeDefinitionTree, getPartsByFolder, deletePart, deletePartLatestIteration, renamePart, saveAsPart, movePart,
          getPartIterations, getDocumentIterations, getEngineeringDocument, getEngineeringDocumentIterations,
          getClassification, getClassificationIBAs,
@@ -2327,6 +2355,27 @@ function onCadThumbClick(record) {
   openCadView(record)
 }
 
+/**
+ * 点原理图缩略图进 Design View 在线浏览。
+ *
+ * <p>只有工程数据里的原理图行带 {@code ecadSchematicOid}（后端反查 ECAD 侧对象才有），
+ * 其它行点缩略图不做任何事 —— 没有产物却跳到一个空页比不跳更糟。
+ */
+function onSchematicThumbClick(record) {
+  if (!record?.ecadSchematicOid) return
+  router.push({
+    name: 'SchematicViewer',
+    params: { schematicOid: record.ecadSchematicOid },
+    query: {
+      code: record.code || undefined,
+      title: record.name || undefined,
+      version: record.displayVersion || undefined,
+      // 没有 HTML 产物时的兜底：检入生成的缩略图（PNG）
+      imageOid: record.thumbnailCkfileOid || undefined
+    }
+  })
+}
+
 // ---- 新建工程数据（ENG_DOCUMENT）----
 // 走统一创建入口 POST /softtype-instances：后端按 type_definition.root_type_code
 // 路由到 EngineeringDocumentServiceImpl（落 ck_eng_document + ck_eng_document_iteration），
@@ -2785,17 +2834,24 @@ const editModalVisible = ref(false)
 const editModalSaving = ref(false)
 const editFormRef = ref(null)
 const editForm = ref({})
-const editEntityType = ref('')   // 'PART' | 'DOC'
+const editEntityType = ref('')   // 'PART' | 'DOC' | 'ENG_DOCUMENT'
 const editEntityOid = ref(null)
 const editEntityCode = ref('')   // 类型编码（typeDefinitionCode），用于加载布局
 const editTitle = ref('')
 
+/** 布局回退类型：子类型没有专属 update 布局时，退回其根类型的布局 */
+const editFallbackEntityCode = computed(() =>
+  editEntityType.value === 'PART' ? 'PART'
+    : editEntityType.value === 'ENG_DOCUMENT' ? 'ENG_DOCUMENT'
+      : 'DOCUMENT')
+
 function openEditModal(record) {
   const isPart = record.entityType === 'PART'
-  editEntityType.value = isPart ? 'PART' : 'DOC'
+  const isEngDoc = record.entityType === 'ENG_DOCUMENT'
+  editEntityType.value = isPart ? 'PART' : isEngDoc ? 'ENG_DOCUMENT' : 'DOC'
   editEntityOid.value = record.oid
-  editEntityCode.value = record.typeDefinitionCode || (isPart ? 'PART' : 'DOCUMENT')
-  editTitle.value = `编辑${isPart ? '零组件' : '文档'}：${record.code || ''} ${record.name || ''}`
+  editEntityCode.value = record.typeDefinitionCode || (isPart ? 'PART' : isEngDoc ? 'ENG_DOCUMENT' : 'DOCUMENT')
+  editTitle.value = `编辑${isPart ? '零组件' : isEngDoc ? '工程数据' : '文档'}：${record.code || ''} ${record.name || ''}`
   editForm.value = {}
   editModalVisible.value = true
 }
@@ -2812,6 +2868,7 @@ async function performSave() {
   editModalSaving.value = true
   try {
     const isPart = editEntityType.value === 'PART'
+    const isEngDoc = editEntityType.value === 'ENG_DOCUMENT'
     const formData = editFormRef.value?.getFormData() || editForm.value
     const payload = { ...formData }
     if (editFormRef.value) {
@@ -2827,7 +2884,9 @@ async function performSave() {
     })
     const res = isPart
       ? await updatePart(editEntityOid.value, payload)
-      : await updateDocument(editEntityOid.value, payload)
+      : isEngDoc
+        ? await updateEngineeringDocument(editEntityOid.value, payload)
+        : await updateDocument(editEntityOid.value, payload)
     if (res.code === 200) return true
     message.error(res.message || '保存失败')
     return false
@@ -2855,11 +2914,14 @@ async function confirmSaveAndCheckin() {
   const ok = await performSave()
   if (!ok) return
   const isPart = editEntityType.value === 'PART'
+  const isEngDoc = editEntityType.value === 'ENG_DOCUMENT'
   editModalSaving.value = true
   try {
     const res = isPart
       ? await checkinPartApi(editEntityOid.value)
-      : await checkinDocApi(editEntityOid.value)
+      : isEngDoc
+        ? await checkinEngineeringDocument(editEntityOid.value)
+        : await checkinDocApi(editEntityOid.value)
     if (res.code === 200) {
       message.success('保存并检入成功')
       editModalVisible.value = false
@@ -3122,6 +3184,7 @@ const selectFolder = (node) => {
     loadParts(node.oid)
   } else {
     documents.value = []
+    engDocs.value = []
     parts.value = []
   }
 }
@@ -3165,6 +3228,21 @@ const removeFolder = async (oid) => {
 /* ==================== 文档操作 ==================== */
 const documents = ref([])
 const docLoading = ref(false)
+/**
+ * 工程数据（ENG_DOCUMENT 及其子类型：SCHEMATIC / PCB_LAYOUT / THREE_D / FOOTPRINT …）。
+ *
+ * <p>工程数据与通用文档是两张表（ck_eng_document / ck_document），但研发资料页签把它们
+ * 视为同一类"资料"：列表合并展示，行操作按 entityType 分派到 eng-documents / documents。
+ * 只在工程数据表里的对象（如 ECAD 检入登记的原理图）此前在本页看不到。
+ */
+const engDocs = ref([])
+const engDocLoading = ref(false)
+
+/** 自有资料合并行：通用文档 + 工程数据（都带 entityType，供后续操作分派） */
+const ownDocumentRows = computed(() => [
+  ...documents.value.map(d => ({ ...d, entityType: 'DOC' })),
+  ...engDocs.value.map(d => ({ ...d, entityType: 'ENG_DOCUMENT' })),
+])
 
 /** DataTable 列定义 */
 const docColumns = [
@@ -3197,6 +3275,8 @@ const partLoading = ref(false)
 /** 零组件 + 文档合并列定义（紧凑列宽+操作列固定右侧，避免横向滚动条） */
 const mixedColumns = [
   { title: '', dataIndex: 'checkedOut', key: 'checkout_status', width: 32, align: 'center' },
+  // 缩略图：工程数据（原理图）检入的是 PDF，后端取首页渲染成 PNG 后由 thumbnailCkfileOid 返回
+  { title: '', key: 'thumb', width: 52, align: 'center' },
   { title: '编码', dataIndex: 'code', key: 'code', width: 110 },
   { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true, width: 150 },
   { title: '类型', dataIndex: 'typeDefinitionName', key: 'typeDefinitionName', width: 100 },
@@ -3256,7 +3336,7 @@ async function loadBizObjectFilterOptions() {
     下拉只含顶层对象，过滤时通过 子类型→顶层 映射把其下全部子类型的对象一并包含 */
 const filteredMixed = computed(() => {
   const partItems = parts.value.map(p => ({ ...p, entityType: 'PART' }))
-  const docItems = documents.value.map(d => ({ ...d, entityType: 'DOC' }))
+  const docItems = ownDocumentRows.value
   const all = [...partItems, ...docItems]
   const selected = bizObjectFilter.value
   if (!selected || selected === 'ALL') return all
@@ -3287,17 +3367,17 @@ const docKeyword = ref('')              // 文档搜索关键词
 /** 所有文档的唯一类型列表（用于筛选下拉） */
 const docTypeOptions = computed(() => {
   const types = new Map()
-  for (const d of [...documents.value, ...inheritedDocuments.value]) {
+  for (const d of [...documents.value, ...engDocs.value, ...inheritedDocuments.value]) {
     const name = d.typeDefinitionName || d.typeDefinitionCode
     if (name) types.set(name, name)
   }
   return Array.from(types.keys())
 })
 
-/** 筛选后的自有文档 */
+/** 筛选后的自有文档（含工程数据） */
 const filteredDocuments = computed(() => {
-  if (!docTypeFilter.value) return documents.value
-  return documents.value.filter(d =>
+  if (!docTypeFilter.value) return ownDocumentRows.value
+  return ownDocumentRows.value.filter(d =>
     (d.typeDefinitionName || d.typeDefinitionCode) === docTypeFilter.value
   )
 })
@@ -3310,14 +3390,25 @@ const filteredInheritedDocuments = computed(() => {
   )
 })
 
+/**
+ * 加载文件夹下的自有资料：通用文档 + 工程数据并行取。
+ *
+ * <p>两个接口互不影响（某一个失败只清它自己的列表），列表合并展示见 {@link ownDocumentRows}。
+ */
 async function loadDocuments(folderOid) {
   docLoading.value = true
+  engDocLoading.value = true
   try {
-    const res = await getFolderDocumentDetails(folderOid)
-    if (res.code === 200) documents.value = res.data || []
-    else documents.value = []
-  } catch { documents.value = [] }
-  finally { docLoading.value = false }
+    const [docRes, engRes] = await Promise.all([
+      getFolderDocumentDetails(folderOid).catch(() => null),
+      getFolderEngineeringDocumentDetails(folderOid).catch(() => null),
+    ])
+    documents.value = docRes?.code === 200 ? (docRes.data || []) : []
+    engDocs.value = engRes?.code === 200 ? (engRes.data || []) : []
+  } finally {
+    docLoading.value = false
+    engDocLoading.value = false
+  }
 }
 
 function searchDocuments() {
@@ -3325,17 +3416,21 @@ function searchDocuments() {
   loadDocuments(selectedFolder.value.oid)
 }
 
-/** 加载继承文件夹中的文档（合并节点时使用父系列 oid 查询） */
+/** 加载继承文件夹中的文档（合并节点时使用父系列 oid 查询；同样并入工程数据） */
 const inheritedDocLoading = ref(false)
 
 async function loadInheritedDocuments(folderOid) {
   inheritedDocLoading.value = true
   try {
-    const res = await getFolderDocumentDetails(folderOid)
-    if (res.code === 200) inheritedDocuments.value = res.data || []
-    else inheritedDocuments.value = []
-  } catch { inheritedDocuments.value = [] }
-  finally { inheritedDocLoading.value = false }
+    const [docRes, engRes] = await Promise.all([
+      getFolderDocumentDetails(folderOid).catch(() => null),
+      getFolderEngineeringDocumentDetails(folderOid).catch(() => null),
+    ])
+    inheritedDocuments.value = [
+      ...(docRes?.code === 200 ? (docRes.data || []) : []).map(d => ({ ...d, entityType: 'DOC' })),
+      ...(engRes?.code === 200 ? (engRes.data || []) : []).map(d => ({ ...d, entityType: 'ENG_DOCUMENT' })),
+    ]
+  } finally { inheritedDocLoading.value = false }
 }
 
 /** 克隆继承文件夹到本产品（创建同名根文件夹） */
@@ -3561,12 +3656,17 @@ async function confirmDelete() {
   if (!deleteTarget.value) return
   const record = deleteTarget.value
   const isPart = record.entityType === 'PART'
+  const isEngDoc = record.entityType === 'ENG_DOCUMENT'
   deleteSaving.value = true
   try {
     const isLatest = deleteScope.value === 'latest'
     const res = isLatest
-      ? (isPart ? await deletePartLatestIteration(record.oid) : await deleteDocumentLatestIteration(record.oid))
-      : (isPart ? await deletePart(record.oid) : await deleteDocument(record.oid))
+      ? (isPart ? await deletePartLatestIteration(record.oid)
+        : isEngDoc ? await deleteEngineeringDocumentLatestIteration(record.oid)
+          : await deleteDocumentLatestIteration(record.oid))
+      : (isPart ? await deletePart(record.oid)
+        : isEngDoc ? await deleteEngineeringDocument(record.oid)
+          : await deleteDocument(record.oid))
     if (res.code === 200) {
       message.success(isLatest ? '已删除最新小版本' : '已删除')
       deleteModalVisible.value = false
@@ -3630,13 +3730,16 @@ async function confirmRename() {
   if (!renameTarget.value) return
   const record = renameTarget.value
   const isPart = record.entityType === 'PART'
+  const isEngDoc = record.entityType === 'ENG_DOCUMENT'
   const name = renameName.value?.trim()
   if (!name) { message.warning('请输入名称'); return }
   renameSaving.value = true
   try {
     const res = isPart
       ? await renamePart(record.oid, name)
-      : await renameDocument(record.oid, name)
+      : isEngDoc
+        ? await renameEngineeringDocument(record.oid, name)
+        : await renameDocument(record.oid, name)
     if (res.code === 200) {
       message.success('重命名成功')
       renameModalVisible.value = false
@@ -4018,23 +4121,28 @@ function openProcessInstance(record) {
   router.push({ name: 'ProcessInstanceDetail', params: { id } })
 }
 
-/** 统一文档操作分发 */
+/**
+ * 统一文档操作分发（「自有资料」表：通用文档 + 工程数据共用）。
+ *
+ * <p>行对象带 entityType（loadDocuments 合并时打标）；旧调用方没有标记时按通用文档处理。
+ */
 function handleDocAction({ key }, doc) {
+  const entityType = doc.entityType === 'ENG_DOCUMENT' ? 'ENG_DOCUMENT' : 'DOC'
   switch (key) {
     case 'view': docViewerDoc.value = doc; docViewerVisible.value = true; break
-    case 'rename': openRenameModal({ ...doc, entityType: 'DOC' }); break
-    case 'checkout': checkoutDocument(doc); break
-    case 'checkoutEdit': checkoutAndEdit(doc); break
-    case 'edit': editDocument(doc); break
-    case 'checkin': checkinDocument(doc); break
-    case 'undoCheckout': undoCheckoutDocument(doc); break
+    case 'rename': openRenameModal({ ...doc, entityType }); break
+    case 'checkout': checkoutDocument({ ...doc, entityType }); break
+    case 'checkoutEdit': checkoutAndEdit({ ...doc, entityType }); break
+    case 'edit': editDocument({ ...doc, entityType }); break
+    case 'checkin': checkinRecord({ ...doc, entityType }); break
+    case 'undoCheckout': undoCheckoutRecord({ ...doc, entityType }); break
     case 'download': downloadDocument(doc); break
-    case 'move': openMoveModal({ ...doc, entityType: 'DOC' }); break
-    case 'revise': reviseRecord({ ...doc, entityType: 'DOC' }); break
-    case 'lifecycle': openLifecycle({ ...doc, entityType: 'DOC' }); break
-    case 'workflow': openStartProcess({ ...doc, entityType: 'DOC' }); break
+    case 'move': openMoveModal({ ...doc, entityType }); break
+    case 'revise': reviseRecord({ ...doc, entityType }); break
+    case 'lifecycle': openLifecycle({ ...doc, entityType }); break
+    case 'workflow': openStartProcess({ ...doc, entityType }); break
     case 'delete':
-      openDeleteModal({ ...doc, entityType: 'DOC' })
+      openDeleteModal({ ...doc, entityType })
       break
   }
 }
@@ -4046,6 +4154,9 @@ function handleMixedAction({ key }, record) {
     case 'view':
       if (isPart) openPartDetail(record)
       else { docViewerDoc.value = record; docViewerVisible.value = true }
+      break
+    case 'designview':
+      onSchematicThumbClick(record)
       break
     case 'rename':
       openRenameModal(record)
@@ -4785,6 +4896,7 @@ async function confirmMove() {
   if (!moveTarget.value) return
   const record = moveTarget.value
   const isPart = record.entityType === 'PART'
+  const isEngDoc = record.entityType === 'ENG_DOCUMENT'
   const ownerOid = moveSelectedOwner.value
   if (!ownerOid) { message.warning('请选择产品系列/型号/资源库'); return }
   const meta = moveProductMeta.value[ownerOid] || {}
@@ -4817,7 +4929,11 @@ async function confirmMove() {
   moveSaving.value = true
   try {
     const data = { containerOid, containerType, folderOid, stageOid, clsOid }
-    const res = isPart ? await movePart(record.oid, data) : await moveDocumentApi(record.oid, data)
+    const res = isPart
+      ? await movePart(record.oid, data)
+      : isEngDoc
+        ? await moveEngineeringDocument(record.oid, data)
+        : await moveDocumentApi(record.oid, data)
     if (res.code === 200) {
       if (isPart && clsOid && res.data && res.data.clsOid !== clsOid) {
         // 后端若还没重启（旧版 move 不认识 clsOid），分类不会写进去 —— 明确告知，不静默通过。
@@ -5057,6 +5173,7 @@ watch([stageView, () => line.value?.oid], ([view]) => {
 watch(activeStage, async () => {
   selectedFolder.value = null
   documents.value = []
+  engDocs.value = []
   inheritedDocuments.value = []
   parts.value = []
   await loadFolders()
@@ -5872,6 +5989,48 @@ onMounted(() => {
   background: #fafafa;
   color: #d9d9d9;
   font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ===== 研发资料列表缩略图（36px：文档/工程数据混合行，比物料清单再小一号） ===== */
+.pl-doc-thumb-wrap {
+  width: 36px;
+  height: 36px;
+  /* 占位/图片都在这个壳里，统一由壳居中，避免列宽随内容跳 */
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+/* 原理图：缩略图是可点的 Design View 入口，给指针 + 悬停高亮，否则用户不知道能点 */
+.pl-doc-thumb-wrap.is-link {
+  cursor: pointer;
+}
+.pl-doc-thumb-wrap.is-link:hover {
+  box-shadow: 0 0 0 2px #91caff;
+}
+.pl-doc-thumb :deep(.ant-image-img) {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 4px;
+  border: 1px solid var(--pl-border, #f0f0f0);
+  background: #fafafa;
+}
+.pl-doc-thumb-empty {
+  width: 36px;
+  height: 36px;
+  /* 占位是固定宽度的块级元素，单元格的 text-align: center 对它无效，必须自己居中 */
+  margin: 0 auto;
+  border-radius: 4px;
+  border: 1px dashed var(--pl-border, #e5e5e5);
+  background: #fafafa;
+  color: #d9d9d9;
+  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -25,6 +25,10 @@ public interface LicenseSessionMapper {
                                                @Param("productCode") String productCode,
                                                @Param("now") LocalDateTime now);
 
+    /** 租户下全部产品的活跃会话（管理员概览用，多产品授权场景） */
+    List<LicenseSession> selectActiveByTenant(@Param("tenantOid") String tenantOid,
+                                              @Param("now") LocalDateTime now);
+
     int countActiveUsers(@Param("tenantOid") String tenantOid,
                          @Param("productCode") String productCode,
                          @Param("now") LocalDateTime now);

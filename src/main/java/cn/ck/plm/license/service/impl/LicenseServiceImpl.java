@@ -35,6 +35,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,6 +49,8 @@ public class LicenseServiceImpl implements LicenseService {
     private static final Logger log = LoggerFactory.getLogger(LicenseServiceImpl.class);
 
     public static final String DEFAULT_PRODUCT_CODE = "CREO_INTEGRATION";
+    /** 管理员概览的「全部产品」范围标记：汇总租户下所有已授权产品 */
+    public static final String ALL_PRODUCTS = "ALL";
     private static final String PREFIX = "CKPLM2";
     private static final int LEASE_SECONDS = 300;
 
@@ -75,6 +78,12 @@ public class LicenseServiceImpl implements LicenseService {
     private String normalizeProduct(String productCode) {
         return productCode == null || productCode.trim().isEmpty()
                 ? DEFAULT_PRODUCT_CODE : productCode.trim().toUpperCase();
+    }
+
+    /** 空值或 ALL 表示不限定产品（管理员概览的多产品场景） */
+    private boolean isAllProducts(String productCode) {
+        return productCode == null || productCode.trim().isEmpty()
+                || ALL_PRODUCTS.equalsIgnoreCase(productCode.trim());
     }
 
     private String currentUserOid() {
@@ -312,9 +321,13 @@ public class LicenseServiceImpl implements LicenseService {
 
     @Override
     public Map<String, Object> status(String productCode) {
-        String product = normalizeProduct(productCode);
         String tenant = TenantContext.get();
         LocalDateTime now = LocalDateTime.now();
+        // 管理员概览默认看「全部产品」：企业可能同时购买 CREO / Cadence / SW 等多种授权
+        if (isAllProducts(productCode)) {
+            return aggregateStatus(tenant, now);
+        }
+        String product = normalizeProduct(productCode);
         LicenseEntitlement entitlement = entitlementMapper.selectByProduct(tenant, product);
         sessionMapper.expireStale(tenant, product, now);
         int activeUsers = sessionMapper.countActiveUsers(tenant, product, now);
@@ -344,6 +357,61 @@ public class LicenseServiceImpl implements LicenseService {
         return data;
     }
 
+    /**
+     * 汇总租户下全部已授权产品：席位与占用相加，有效期取并集（任一产品不限则整体不限）；
+     * 席位/有效期同样以签名 Key 的验签结果为准。
+     */
+    private Map<String, Object> aggregateStatus(String tenant, LocalDateTime now) {
+        List<LicenseEntitlement> entitlements = entitlementMapper.selectByTenant(tenant);
+        int seats = 0;
+        int activeUsers = 0;
+        int licensedProducts = 0;
+        boolean unboundedFrom = false;
+        boolean unboundedUntil = false;
+        LocalDateTime validFrom = null;
+        LocalDateTime validUntil = null;
+        for (LicenseEntitlement e : entitlements) {
+            LicenseKeyClaims claims;
+            try {
+                claims = parseAndVerify(e.getLicenseKey());
+            } catch (LicenseException ex) {
+                log.warn("License 授权 Key 验签失败: oid={}, {}", e.getOid(), ex.getMessage());
+                continue;
+            }
+            String product = claims.getProductCode();
+            sessionMapper.expireStale(tenant, product, now);
+            activeUsers += sessionMapper.countActiveUsers(tenant, product, now);
+            if (!LicenseEntitlement.STATUS_ACTIVE.equals(e.getStatus())) continue;
+
+            licensedProducts++;
+            seats += claims.getSeatCount() == null ? 0 : claims.getSeatCount();
+            if (claims.getValidFrom() == null) {
+                unboundedFrom = true;
+            } else if (!unboundedFrom
+                    && (validFrom == null || claims.getValidFrom().isBefore(validFrom))) {
+                validFrom = claims.getValidFrom();
+            }
+            if (claims.getValidUntil() == null) {
+                unboundedUntil = true;
+            } else if (!unboundedUntil
+                    && (validUntil == null || claims.getValidUntil().isAfter(validUntil))) {
+                validUntil = claims.getValidUntil();
+            }
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("productCode", ALL_PRODUCTS);
+        data.put("licensed", licensedProducts > 0);
+        data.put("licensedProducts", licensedProducts);
+        data.put("seatCount", seats);
+        data.put("activeCount", activeUsers);
+        data.put("remainingSeats", Math.max(0, seats - activeUsers));
+        data.put("validFrom", unboundedFrom ? null : validFrom);
+        data.put("validUntil", unboundedUntil ? null : validUntil);
+        data.put("activeSessions", sessionMapper.selectActiveByTenant(tenant, now));
+        return data;
+    }
+
     @Override
     public List<LicenseEntitlement> listEntitlements() {
         List<LicenseEntitlement> list = entitlementMapper.selectByTenant(TenantContext.get());
@@ -366,7 +434,11 @@ public class LicenseServiceImpl implements LicenseService {
 
     @Override
     public List<LicenseSession> listActiveSessions(String productCode) {
-        return sessionMapper.selectActiveByProduct(TenantContext.get(), normalizeProduct(productCode),
-                LocalDateTime.now());
+        String tenant = TenantContext.get();
+        LocalDateTime now = LocalDateTime.now();
+        if (isAllProducts(productCode)) {
+            return sessionMapper.selectActiveByTenant(tenant, now);
+        }
+        return sessionMapper.selectActiveByProduct(tenant, normalizeProduct(productCode), now);
     }
 }

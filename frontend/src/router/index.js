@@ -59,6 +59,14 @@ const routes = [
         component: () => import('@/views/product/CadViewerPage.vue'),
         meta: { title: '三维浏览' }
       },
+      // 原理图 Design View 在线浏览：独立整页。HTML 是检入时 Capture 导出的整份设计单文件，
+      // 入口：研发资料列表里原理图行的缩略图。
+      {
+        path: 'product/schematic-view/:schematicOid',
+        name: 'SchematicViewer',
+        component: () => import('@/views/product/SchematicViewerPage.vue'),
+        meta: { title: '原理图浏览' }
+      },
       // 数模转换：2026-10-26 起并入「业务配置 → 轻量化转换」的第一个页签。
       // 这里只保留重定向 —— 旧的菜单外链、书签、聊天里贴过的地址都还指向 /cad/center，
       // 直接删路由会让人撞到空白页；跳过去至少落在同一个队列上。
@@ -321,7 +329,9 @@ const ADMIN_ROUTES = [
   '/org/admins',
   '/org/config',
   '/workflow/design',
-  '/workflow/monitor'
+  '/workflow/monitor',
+  // 操作日志：全租户操作明细 + IP/UA，与菜单显隐一致，手输 URL 也要拦住
+  '/log'
 ]
 
 /** 行业初始化状态缓存（短期复用；登录后强制重取、从引导页离开时强制重取，见下） */

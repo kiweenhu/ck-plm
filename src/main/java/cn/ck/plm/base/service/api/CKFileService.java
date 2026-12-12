@@ -15,6 +15,9 @@ public interface CKFileService {
     /** 创建文件记录 */
     CKFile create(CKFile file);
 
+    /** 更新文件记录（含摘要回填） */
+    CKFile update(CKFile file);
+
     /** 根据 oid 查询 */
     CKFile findByOid(String oid);
 
