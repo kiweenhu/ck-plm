@@ -13,7 +13,7 @@
 
 CK-PLM is a PLM platform initiated and open-sourced by **Shenzhen Chengkai Technology Co., Ltd.**
 
-Our team brings over a decade of Windchill implementation and architecture experience. Having seen too many PLM projects with a complete feature checklist that still failed in the field, we did not clone another product's feature list — we redesigned the object model so that **version control, lifecycle and engineering data actually mesh**.
+Our team brings over a decade of implementation and architecture experience with mainstream international PLM platforms, and has **led a team through the full 0-to-1 cycle of a domestic PLM replacement — from first successful release to production cut-over at OEM sites**. Having seen too many PLM projects with a complete feature checklist that still failed in the field, we did not clone another product's feature list — we redesigned the object model so that **version control, lifecycle and engineering data actually mesh**.
 
 Built for discrete manufacturing, it covers **product data** (version control, BOM, lifecycle, soft type extension, classification, engineering documents, universal resource library), **engineering collaboration** (change management, workflow engine, task center) and **design integration** (mechanical CAD, ECAD schematics, 2D drawings) — all flowing through one object system and one approval chain.
 
@@ -44,7 +44,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 
 - **Version Control Engine**: Master → View → Iteration → BOM four-layer version model, providing a unified version management foundation for business scenarios
 - **Lifecycle State Machine**: Stage-based process control with configurable state transitions, supporting **automatic approval workflow triggering on state changes**
-- **Soft Type Extension**: Soft Type + IBA dynamic attribute system, type definitions benchmarked against Windchill SoftType, supporting page layouts and type instance registration
+- **Soft Type Extension**: Soft Type + IBA dynamic attribute system, type definitions benchmarked against the SoftType mechanism of mainstream international PLM, supporting page layouts and type instance registration
 - **Engineering Data Model**: Three core object types — Part, EngineeringDocument, and Functional — uniformly managed under versioning and lifecycle
 - **Workflow Engine**: Flowable 7.2.0 as runtime kernel + **in-house visual flow designer** (recently replaced Activiti Modeler), enabling approval flow orchestration without writing expressions or configuring listeners
 - **Universal Resource Library**: ResourceLibrary / ResourceContainer generalized model承载ing component libraries, package symbol libraries, classified resources, and other multi-form data
@@ -52,36 +52,49 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 
 ## Key Features
 
+### Product Data
+
 | Feature | Description |
 |---------|-------------|
-| 🔄 Version Control Engine | Four-layer version model; revision (A.B.C) + iteration (1.2.3); checkout/checkin collaboration |
-| ⏳ Lifecycle Management | Configurable lifecycle templates; state-machine-driven transitions; "state-workflow" binding rules |
-| 🧩 Soft Type & Dynamic Attributes | Type definition system + IBA dynamic attributes; bindable to lifecycle/numbering/version rules/classification; configurable page layouts |
+| 🔄 Version Control Engine | Master → View → Iteration → BOM four-layer model; revision (A.B.C) + iteration (1.2.3); checkout/checkin collaboration and unified revision entry |
+| ⏳ Lifecycle Management | Configurable lifecycle templates; state-machine-driven transitions; "state → workflow" auto-triggered approvals |
+| 🧩 Soft Type & Dynamic Attributes | SoftType + IBA dynamic attributes; bindable to lifecycle / numbering / version rules / classification; configurable page layouts |
 | 📂 Classification System | Multi-level classification tree; classification-bound IBA attribute sets; classification-specific page layouts |
-| 👁️ View Management | Design / Manufacturing multi-view; view transition rules; independent iterations per view |
 | 🏗️ Product Structure | Product line → product model → stage hierarchy; team & member management; folder organization |
-| 📦 Parts & Documents | Three object types under unified version control; engineering documents support iteration, member/reference/dependency links and structure parsing |
-| 🔗 Document-Part Linkage | PartDocLink builds evidence chains for part technical data (drawings, specs, test reports) |
-| 🔁 Alternate Parts | PartAlternateLink replacement modeling, supporting localization substitution, discontinued part replacement, temporary alternate approval |
-| 🧮 BOM Management | Usage links (BomLinks), multi-view BOM, **version diff comparison** (BomDiff), snapshots (BomSnapshot), rolled-up cost calculation and reports |
-| ⚡ ECAD Support | Electronic component semantics, package symbols (PackageSymbol) and package library management; **Cadence OrCAD schematics (.DSN) under version control, unified checkout and engineering-document identity** (bindable to deliverables and change objects); checkout auto-syncs **PCBA assemblies** (same-name PCBA + BOM + auto-created components); **online page-by-page schematic viewing** |
-| 🗃️ Universal Resource Library | ResourceLibrary / ResourceContainer layered containers; resource classification; file and media multi-storage backends |
+| 📦 Parts & Engineering Documents | Parts / documents / engineering documents under unified version control; engineering documents support member / reference / dependency links with a **visual structure tree**; PartDocLink builds evidence chains for drawings, specs and test reports |
+| 🧮 BOM Management | Usage links (BomLinks), multi-view BOM, **version diff** (BomDiff), snapshots (BomSnapshot), rolled-up cost calculation and reports |
+| 🔁 Alternate Parts & MPN | PartAlternateLink models localization substitution / discontinued replacement / temporary alternates; Manufacturer & Supplier + AML / AVL lists |
+
+### Engineering Collaboration
+
+| Feature | Description |
+|---------|-------------|
+| 🛠️ Change Management | ECR / ECN / change task / technical review / component qualification full workflow, with countersign, branch termination and add-signer; separate pre-change and post-change tables, **revision executed automatically by workflow nodes** (idempotent) |
+| 🔔 Workflow & Tasks | Flowable 7.2.0 kernel + **in-house visual workflow designer**; process templates / categories / form templates; automated service tasks; instance monitoring, task center and timeline |
+| 📋 Methodology Template System | Six template types — Gate / Deliverable / Review / Rule / Metric / Dashboard — auto-instantiated as snapshots when creating products, customizable or deactivatable in Business Config |
+
+### Design Integration
+
+| Feature | Description |
+|---------|-------------|
+| 📐 3D Model Lightweighting | Integrates with CK-CADForge: STEP → GLB for direct browser rendering, assembly structure tree linked to 3D models; three-tab model detail (assembly tree / details / revision history) |
+| 📄 2D Drawing Lightweighting | Integrates with CK-DrawingForge: DWG / DXF conversion (LibreDWG kernel, separate process, disabled by default) |
+| ⚡ ECAD Electronic Design | Component semantics, package symbols and package library; **Cadence OrCAD schematics (.DSN) under version control, unified checkout and engineering-document identity** (bindable to deliverables and change objects); checkout auto-syncs **PCBA assemblies** (same-name PCBA + BOM + auto-created components); **online page-by-page schematic viewing** |
+| 🧰 Tool Integration Config | Grouped by mechanical (3D / 2D), hardware (schematic / PCBA) and semiconductor; Creo 5.0 and OrCAD 17.x supported now; auto-BOM switch + configurable **CAD attribute → Part attribute mapping** |
+| 🗃️ Universal Resource Library | ResourceLibrary / ResourceContainer layered containers for component libraries, package symbol libraries and classified resources; multi-storage backends for files and media |
+
+### Platform Capabilities
+
+| Feature | Description |
+|---------|-------------|
+| 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization / user / role system; token authentication; notification center with configurable channels |
 | 🔎 Global Search | Unified search entry across business objects |
-| 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization/user/role system; token authentication; notification center with configurable channels |
-| 🔔 Workflow & Tasks | Process templates/categories/form templates; automated service tasks; process instance monitoring, task center, todos and timeline |
-| 🤖 AI Assistant | AI chat entry, configurable to connect your own model service |
-| 🔢 Numbering Rule Engine | Configurable number segments; constant/date/serial/classification value/separator value providers |
+| 🔢 Numbering Rule Engine | Configurable number segments; constant / date / serial / classification-value / separator value providers |
 | 🔌 External System Integration | Target system registration and outbound call governance, with URL whitelist protection |
 | 🏠 Workspace | Recent objects, my todos, my recent activities and other homepage aggregated data |
-| 🛠️ Change Management | ECR (change request) / ECN (change notice) / change task / technical review / component qualification full workflow, including countersign, branch termination, add-signer |
-| 📐 CAD Visualization Integration | Integrates with CK-CADForge lightweight conversion service, STEP → GLB browser-direct rendering, assembly structure tree and 3D model linkage |
-| 📋 Methodology Template System | Six template types — Gate / Deliverable / Review / Rule / Metric / Dashboard — auto-instantiated as snapshots when creating products |
-| 🏭 MPN Manufacturer Management | Manufacturer / Supplier + AML (Approved Manufacturer List) / AVL (Approved Vendor List) |
-| 🔄 Version Revision | Unified revision entry for parts / documents / engineering documents, auto-deriving new version iterations |
-| 📦 Industry Pack Framework | industry-packs system; platform-base open-source with the repo; automotive APQP / electronics core / military GJB / smart hardware IPD / traditional stage-gate multi-industry delivery packs |
-| 🧰 Tool Integration Config | Business Config → Tool Integration: mechanical (3D/2D), hardware (schematic/PCBA), semiconductor groups; Creo 5.0 / OrCAD 17.x supported now, configurable CAD attribute → Part attribute mapping |
-| 🌳 Engineering Document Structure Tree | Visual structure tree over member / reference / dependency links; structure review automatically pulls descendant parts and sub-assemblies into the review batch |
-| 🔑 License Management | Tenant license issuance, inspection and status management; ships with the LicenseIssuer tool (private key is never committed) |
+| 🤖 AI Assistant | AI chat entry, configurable to connect your own model service |
+| 🔑 License Management | Tenant license issuance, inspection and status management; ships with the issuance tool (private key never committed) |
+| 📦 Industry Pack Framework | industry-packs system; platform-base open-source with the repo; automotive APQP / electronics core / military GJB / smart hardware IPD / traditional stage-gate packs |
 
 ## Tech Stack
 
