@@ -11,7 +11,11 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14+-336791)
 ![Flowable](https://img.shields.io/badge/Flowable-7.2.0-lightgrey)
 
-CK-PLM is an open-source Product Lifecycle Management platform initiated and open-sourced by **Shenzhen Chengkai Technology Co., Ltd.** It is built from scratch based on over a decade of Windchill implementation experience and architectural understanding. Designed for discrete manufacturing, it provides core PLM capabilities including version control, BOM management, lifecycle management, soft type extension, classification system, engineering documents, workflow engine, and resource libraries.
+CK-PLM is a PLM platform initiated and open-sourced by **Shenzhen Chengkai Technology Co., Ltd.**
+
+Our team brings over a decade of Windchill implementation and architecture experience. Having seen too many PLM projects with a complete feature checklist that still failed in the field, we did not clone another product's feature list — we redesigned the object model so that **version control, lifecycle and engineering data actually mesh**.
+
+Built for discrete manufacturing, it covers **product data** (version control, BOM, lifecycle, soft type extension, classification, engineering documents, universal resource library), **engineering collaboration** (change management, workflow engine, task center) and **design integration** (mechanical CAD, ECAD schematics, 2D drawings) — all flowing through one object system and one approval chain.
 
 > ✅ **Project Status**: v0.5.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
 >
