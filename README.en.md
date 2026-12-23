@@ -15,11 +15,11 @@ CK-PLM is a PLM platform initiated and open-sourced by **Shenzhen Chengkai Techn
 
 Our team brings over a decade of implementation and architecture experience with mainstream international PLM platforms, and has **led a team through the full 0-to-1 cycle of a domestic PLM replacement — from first successful release to production cut-over at OEM sites**. Having seen too many PLM projects with a complete feature checklist that still failed in the field, we did not clone another product's feature list — we redesigned the object model so that **version control, lifecycle and engineering data actually mesh**.
 
-Built for discrete manufacturing, it covers **product data** (version control, BOM, lifecycle, soft type extension, classification, engineering documents, universal resource library), **engineering collaboration** (change management, workflow engine, task center) and **design integration** (mechanical CAD, ECAD schematics, 2D drawings) — all flowing through one object system and one approval chain.
+Built for discrete manufacturing, it covers **product data** (version control, BOM, lifecycle, soft type extension, classification, engineering documents, universal resource library), **engineering collaboration** (change management, workflow engine, task center) and **design integration** (mechanical CAD, ECAD schematics and PCB layouts, 2D drawings) — all flowing through one object system and one approval chain.
 
-> ✅ **Project Status**: v0.5.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
+> ✅ **Project Status**: v0.6.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
 >
-> Latest release: [v0.5.0](CHANGELOG.md) (2026-12-12) — ECAD schematics integrated into the platform object system: schematics now carry engineering-document identity, checkout auto-syncs PCBA assemblies, and schematics can be browsed online page by page.
+> Latest release: [v0.6.0](CHANGELOG.md) (2026-12-22) — closing the electronic design loop: PCB layouts under version control with online viewing; gate / technical review deadlines linked to deliverable due dates; business operation log across 15 object types.
 
 > 🌐 **Live Demo**: <http://plm.ckai-tech.group/>
 >
@@ -71,7 +71,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 |---------|-------------|
 | 🛠️ Change Management | ECR / ECN / change task / technical review / component qualification full workflow, with countersign, branch termination and add-signer; separate pre-change and post-change tables, **revision executed automatically by workflow nodes** (idempotent) |
 | 🔔 Workflow & Tasks | Flowable 7.2.0 kernel + **in-house visual workflow designer**; process templates / categories / form templates; automated service tasks; instance monitoring, task center and timeline |
-| 📋 Methodology Template System | Six template types — Gate / Deliverable / Review / Rule / Metric / Dashboard — auto-instantiated as snapshots when creating products, customizable or deactivatable in Business Config |
+| 📋 Methodology Template System | Six template types — Gate / Deliverable / Review / Rule / Metric / Dashboard — auto-instantiated as snapshots when creating products, customizable or deactivatable in Business Config; gate / technical review **deadlines** auto-roll up to deliverable due dates with overdue highlighting; deliverable owners show the assigned team members first |
 
 ### Design Integration
 
@@ -79,7 +79,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 |---------|-------------|
 | 📐 3D Model Lightweighting | Integrates with CK-CADForge: STEP → GLB for direct browser rendering, assembly structure tree linked to 3D models; three-tab model detail (assembly tree / details / revision history) |
 | 📄 2D Drawing Lightweighting | Integrates with CK-DrawingForge: DWG / DXF conversion (LibreDWG kernel, separate process, disabled by default) |
-| ⚡ ECAD Electronic Design | Component semantics, package symbols and package library; **Cadence OrCAD schematics (.DSN) under version control, unified checkout and engineering-document identity** (bindable to deliverables and change objects); checkout auto-syncs **PCBA assemblies** (same-name PCBA + BOM + auto-created components); **online page-by-page schematic viewing** |
+| ⚡ ECAD Electronic Design | Component semantics, package symbols and package library; **Cadence OrCAD schematics (.DSN) under version control, unified checkout and engineering-document identity** (bindable to deliverables and change objects); checkout auto-syncs **PCBA assemblies** (same-name PCBA + BOM + auto-created components); **online page-by-page schematic viewing**; **Allegro PCB layouts (.brd) under version control with online board viewing** (outline / copper / drills / components / nets) |
 | 🧰 Tool Integration Config | Grouped by mechanical (3D / 2D), hardware (schematic / PCBA) and semiconductor; Creo 5.0 and OrCAD 17.x supported now; auto-BOM switch + configurable **CAD attribute → Part attribute mapping** |
 | 🗃️ Universal Resource Library | ResourceLibrary / ResourceContainer layered containers for component libraries, package symbol libraries and classified resources; multi-storage backends for files and media |
 
@@ -88,6 +88,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 | Feature | Description |
 |---------|-------------|
 | 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization / user / role system; token authentication; notification center with configurable channels |
+| 🧾 Business Activity Log | Automatic tracking of create / update / rename / move / delete / state transitions across 15 object types; visible in the workspace's Recent Activity and the operation log page |
 | 🔎 Global Search | Unified search entry across business objects |
 | 🔢 Numbering Rule Engine | Configurable number segments; constant / date / serial / classification-value / separator value providers |
 | 🔌 External System Integration | Target system registration and outbound call governance, with URL whitelist protection |

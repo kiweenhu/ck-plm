@@ -69,13 +69,9 @@ function resolveAppVersion() {
 }
 
 /**
- * 界面展示用的版本号：去掉结尾的 `.0` 补位段。
- *
- * <p>package.json 保持标准三段式（如 5.0.0，npm/发版工具要求合法 semver），
- * 但「关于」弹窗与登录页这类展示位读的是主.次版本 —— 5.0.0 显示为 v5.0，
- * 5.0.1 仍原样显示 v5.0.1。
+ * 界面展示用的版本号：与 package.json 保持一致（含补位段，如 0.6.0 显示 v0.6.0）。
  */
-const appVersion = resolveAppVersion().replace(/\.0$/, '')
+const appVersion = resolveAppVersion()
 
 export default defineConfig({
   plugins: [vue(), docsPlugin()],

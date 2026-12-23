@@ -39,6 +39,7 @@ frontend/.env.local
 
 # ===== AI/IDE Tools (不进开源仓库) =====
 .codebuddy/
+.codebuddy-verify-dist/
 .playwright-cli/
 .workbuddy/
 

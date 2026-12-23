@@ -10,6 +10,7 @@ import cn.ck.plm.product.mapper.DeliverableMapper;
 import org.apache.ibatis.annotations.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -69,4 +70,8 @@ public interface PostgreSqlDeliverableMapper extends DeliverableMapper {
     @Override
     @Update("UPDATE ck_deliverable SET owner_role = #{ownerRole}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
     int updateOwnerRole(@Param("oid") String oid, @Param("ownerRole") String ownerRole);
+
+    @Override
+    @Update("UPDATE ck_deliverable SET due_date = #{dueDate,jdbcType=DATE}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
+    int updateDueDate(@Param("oid") String oid, @Param("dueDate") LocalDate dueDate);
 }

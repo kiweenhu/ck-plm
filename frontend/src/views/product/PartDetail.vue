@@ -875,6 +875,13 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.PCB_LAYOUT.engDocName || '-' }}</span>
+                        <a-button
+                          v-if="cadPrimaryLink.PCB_LAYOUT.pcbVisualizationOid"
+                          type="link"
+                          size="small"
+                          class="cad-link-add"
+                          @click="openPcbView(cadPrimaryLink.PCB_LAYOUT)"
+                        >IPC-2581</a-button>
                       </div>
                     </div>
                   </template>
@@ -2808,21 +2815,12 @@ const addExistingColumns = [
   { title: '描述', dataIndex: 'description', key: 'description', ellipsis: true },
 ]
 
-/** 固定字段（不视为 IBA 属性） */
-const FIXED_FIELDS = new Set([
-  'oid', 'name', 'number', 'description', 'typeDefinitionCode',
-  'containerOid', 'containerType', 'folderOid', 'stageOid', 'clsOid',
-  'tenantOid', 'creator', 'createdAt', 'updater', 'updatedAt',
-  'revision', 'iteration', 'iterationOid', 'displayVersion',
-  'checkedOut', 'checkedOutBy', 'checkedOutComment',
-  'unit', 'source', 'view', 'statusCode', 'statusName',
-  'clsIba', 'new', 'persisted',
-])
-
+/** 实体 IBA 属性（来自 ck_type_iba_data，由后端放在 part.entityIba 嵌套字段） */
 const ibaEntries = computed(() => {
-  if (!part.value) return []
-  return Object.entries(part.value)
-    .filter(([k, v]) => !FIXED_FIELDS.has(k) && v !== null && v !== undefined && v !== '')
+  const entityIba = part.value?.entityIba
+  if (!entityIba || typeof entityIba !== 'object') return []
+  return Object.entries(entityIba)
+    .filter(([k, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => ({ label: k, value: formatIbaValue(v) }))
 })
 
@@ -5223,6 +5221,15 @@ function openSchematicView(link) {
     return
   }
   router.push({ name: 'SchematicViewer', params: { schematicOid: link.ecadSchematicOid } })
+}
+
+/** 打开「PCBA 布局图」的 IPC-2581 轻量化查看页 */
+function openPcbView(link) {
+  if (!link?.engDocumentOid) {
+    message.info('该工程数据没有对应的 PCB 布局图，无法打开 IPC-2581')
+    return
+  }
+  router.push({ name: 'PcbViewer', params: { engDocumentOid: link.engDocumentOid } })
 }
 
 /** 单条解除关联（CAD 卡片内使用） */

@@ -810,12 +810,19 @@ export function createFlowGraph(container: HTMLElement, hooks: FlowGraphHooks): 
     // 看不见落点就是盲拖 —— 与"拉新线"是同一个诉求（见 syncPortVisibility）
     if (target.closest('.x6-edge-tool-source-arrowhead, .x6-edge-tool-target-arrowhead')) {
       setConnecting(true)
+      return
     }
+    // ★ 自愈（2026-12-13 用户反馈「多选几次不同节点后，所有节点的端口都冒出来」）：
+    // 不在端口 / 端点手柄上按下，就说明这是一次普通手势（点节点、点空白、框选），
+    // 此刻若还停在「拉线中」，一定是上一次手势的收尾丢了 —— 就地复位。
+    // 不做这一下，卡住的全局态会一直把所有节点的端口刷成可见。
+    setConnecting(false)
   }
   container.addEventListener('mousedown', onContainerMouseDown)
   // 松手即结束：必须挂 window —— 在画布外松手也要收尾，否则标签会一直挂着。
-  // 顺带在这里做「贴太近就让开」：这一刻节点坐标已经定下来（user 实测：两节点贴住时
-  // 它们之间的连线短到看不见）；单个节点拖动才纠正 —— 成组移动时保持用户摆好的相对关系。
+  // 用**捕获阶段**（第三参 true）：X6 与 Selection 插件在拖拽/框选里会 stopPropagation，
+  // 冒泡阶段的 window 监听会被跳过，于是「拉线中」永久卡住 —— 画布上每个节点都显形端口的
+  // 那个缺陷就是这么来的（selected / hovered 只可能让单个节点显形，全部显形只可能来自这个态）。
   const onWindowMouseUp = () => {
     setConnecting(false)
     if (draggedNodes.size > 0) {
@@ -833,9 +840,19 @@ export function createFlowGraph(container: HTMLElement, hooks: FlowGraphHooks): 
     draggedNodes.clear()
   }
   window.addEventListener('mouseup', onWindowMouseUp)
+  /** 兜底收尾：指针被系统取消 / 窗口失焦时不会有 mouseup，但手势同样已结束 */
+  const endConnecting = () => setConnecting(false)
+  window.addEventListener('mouseup', endConnecting, true)
+  window.addEventListener('pointerup', endConnecting, true)
+  window.addEventListener('pointercancel', endConnecting, true)
+  window.addEventListener('blur', endConnecting)
   domCleanups.set(graph, () => {
     container.removeEventListener('mousedown', onContainerMouseDown)
     window.removeEventListener('mouseup', onWindowMouseUp)
+    window.removeEventListener('mouseup', endConnecting, true)
+    window.removeEventListener('pointerup', endConnecting, true)
+    window.removeEventListener('pointercancel', endConnecting, true)
+    window.removeEventListener('blur', endConnecting)
   })
 
   const currentSelection = (): GraphSelection => {

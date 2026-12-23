@@ -7,6 +7,7 @@
 
 package cn.ck.plm.change.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.change.entity.ChangeAffectedObject;
 import cn.ck.plm.change.entity.ChangeTask;
@@ -43,9 +44,12 @@ import java.util.Map;
 public class ChangeTaskController {
 
     private final ChangeTaskService service;
+    private final OperationActivityRecorder activityRecorder;
 
-    public ChangeTaskController(ChangeTaskService service) {
+    public ChangeTaskController(ChangeTaskService service,
+                                OperationActivityRecorder activityRecorder) {
         this.service = service;
+        this.activityRecorder = activityRecorder;
     }
 
     @GetMapping("/my")
@@ -109,7 +113,9 @@ public class ChangeTaskController {
     @PostMapping
     public ApiResponse<ChangeTask> create(@RequestBody ChangeTask task) {
         try {
-            return ApiResponse.ok(service.create(task));
+            ChangeTask created = service.create(task);
+            recordTaskOp("创建变更任务", created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -121,7 +127,9 @@ public class ChangeTaskController {
     public ApiResponse<ChangeTask> update(@PathVariable String oid, @RequestBody ChangeTask patch) {
         patch.setOid(oid);
         try {
-            return ApiResponse.ok(service.update(patch));
+            ChangeTask updated = service.update(patch);
+            recordTaskOp("更新变更任务", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -134,7 +142,9 @@ public class ChangeTaskController {
                                               @RequestBody(required = false) Map<String, String> body) {
         Map<String, String> params = body == null ? Map.of() : body;
         try {
-            return ApiResponse.ok(service.transition(oid, params.get("action"), params.get("comment")));
+            ChangeTask updated = service.transition(oid, params.get("action"), params.get("comment"));
+            recordTaskOp("变更任务状态流转", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -163,7 +173,9 @@ public class ChangeTaskController {
             }
         }
         try {
-            return ApiResponse.ok(service.execute(oid, affectedOids));
+            List<ChangeAffectedObject> executed = service.execute(oid, affectedOids);
+            recordTaskOp("执行变更任务", service.detail(oid), oid);
+            return ApiResponse.ok(executed);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -174,11 +186,22 @@ public class ChangeTaskController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Boolean> delete(@PathVariable String oid) {
         try {
-            return ApiResponse.ok(service.delete(oid));
+            ChangeTask existing = service.detail(oid);
+            Boolean deleted = service.delete(oid);
+            if (Boolean.TRUE.equals(deleted)) {
+                recordTaskOp("删除变更任务", existing, oid);
+            }
+            return ApiResponse.ok(deleted);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
             return ApiResponse.fail(403, e.getMessage());
         }
+    }
+
+    private void recordTaskOp(String action, ChangeTask entity, String fallbackOid) {
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                "变更任务", "/change");
     }
 }

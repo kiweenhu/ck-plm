@@ -7,6 +7,7 @@
 
 package cn.ck.plm.part.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
 import cn.ck.plm.cls.service.impl.ClsIbaDataSupport;
 import cn.ck.plm.iam.dto.ApiResponse;
@@ -42,13 +43,15 @@ public class PartController {
     private final ClsIbaDataSupport clsIbaDataSupport;
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
+    private final OperationActivityRecorder activityRecorder;
 
     public PartController(PartService partService, IBADataService ibaDataService,
                           ClsIbaDataService clsIbaDataService,
                           IbaDataSupport ibaDataSupport,
                           ClsIbaDataSupport clsIbaDataSupport,
                           ObjectMapper objectMapper,
-                          SoftTypeInstanceService softTypeInstanceService) {
+                          SoftTypeInstanceService softTypeInstanceService,
+                          OperationActivityRecorder activityRecorder) {
         this.partService = partService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -56,6 +59,7 @@ public class PartController {
         this.clsIbaDataSupport = clsIbaDataSupport;
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -74,7 +78,11 @@ public class PartController {
             String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
             SoftTypeInstanceResult result = softTypeInstanceService.createForHost(
                     IBA_ENTITY_TYPE, typeCode != null ? typeCode : IBA_ENTITY_TYPE, body);
-            return ApiResponse.ok((Part) result.getEntity());
+            Part created = (Part) result.getEntity();
+            String effectiveType = created.getTypeDefinitionCode() != null
+                    ? created.getTypeDefinitionCode() : (typeCode != null ? typeCode : IBA_ENTITY_TYPE);
+            recordPartOp("创建零组件", effectiveType, created);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (Exception e) {
@@ -92,7 +100,9 @@ public class PartController {
     public ApiResponse<Part> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             Object entity = softTypeInstanceService.updateForHost(IBA_ENTITY_TYPE, oid, body);
-            return ApiResponse.ok((Part) entity);
+            Part updated = (Part) entity;
+            recordPartOp("更新零组件", updated.getTypeDefinitionCode(), updated);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -111,6 +121,7 @@ public class PartController {
                 return ApiResponse.fail(400, "名称不能为空");
             }
             Part renamed = partService.rename(oid, name.trim());
+            recordPartOp("重命名零组件", renamed.getTypeDefinitionCode(), renamed);
             return ApiResponse.ok(renamed);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -149,6 +160,7 @@ public class PartController {
                     }
                 }
             }
+            recordPartOp("另存为零组件", copy.getTypeDefinitionCode(), copy);
             return ApiResponse.ok(copy);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -171,6 +183,7 @@ public class PartController {
                 return ApiResponse.fail(400, "产品系列/型号/资源库不能为空");
             }
             Part moved = partService.move(oid, containerOid, containerType, folderOid, stageOid, clsOid);
+            recordPartOp("移动零组件", moved.getTypeDefinitionCode(), moved);
             return ApiResponse.ok(moved);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -182,22 +195,61 @@ public class PartController {
     /** 删除零组件（含全部子版本） */
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        Object detail = detailForLog(oid);
+        String typeCode = typeCodeOf(detail);
         partService.delete(oid);
+        recordPartOp("删除零组件", typeCode, detail, oid);
         return ApiResponse.ok();
     }
 
     /** 删除零组件的最新小版本（仅删除最新 iteration） */
     @DeleteMapping("/{oid}/latest-iteration")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
+        Object detail = detailForLog(oid);
+        String typeCode = typeCodeOf(detail);
         partService.deleteLatestIteration(oid);
+        recordPartOp("删除零组件最新小版本", typeCode, detail, oid);
         return ApiResponse.ok();
     }
 
     /** 新建视图版本（创建新的大版本 revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
+        Object detail = detailForLog(oid);
+        String typeCode = typeCodeOf(detail);
         partService.newViewVersion(oid);
+        recordPartOp("新建零组件视图版本", typeCode, detail, oid);
         return ApiResponse.ok();
+    }
+
+    private void recordPartOp(String action, String typeCode, Object entity) {
+        recordPartOp(action, typeCode, entity, null);
+    }
+
+    private void recordPartOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String effectiveType = typeCode != null ? typeCode : IBA_ENTITY_TYPE;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, "部件"),
+                "/part");
+    }
+
+    private Object detailForLog(String oid) {
+        try {
+            return softTypeInstanceService.getForHost(IBA_ENTITY_TYPE, oid, null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String typeCodeOf(Object detail) {
+        if (detail instanceof Map) {
+            Object code = ((Map<?, ?>) detail).get("typeDefinitionCode");
+            if (code != null) {
+                return code.toString();
+            }
+        }
+        return null;
     }
 
     /**

@@ -7,6 +7,7 @@
 
 package cn.ck.plm.improve.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.improve.entity.Issue;
 import cn.ck.plm.improve.entity.IssueActivity;
@@ -39,9 +40,11 @@ import java.util.Map;
 public class IssueController {
 
     private final IssueService service;
+    private final OperationActivityRecorder activityRecorder;
 
-    public IssueController(IssueService service) {
+    public IssueController(IssueService service, OperationActivityRecorder activityRecorder) {
         this.service = service;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -116,7 +119,9 @@ public class IssueController {
     @PostMapping
     public ApiResponse<Issue> create(@RequestBody Issue issue) {
         try {
-            return ApiResponse.ok(service.create(issue));
+            Issue created = service.create(issue);
+            recordIssueOp("创建问题", created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -128,7 +133,9 @@ public class IssueController {
     public ApiResponse<Issue> update(@PathVariable String oid, @RequestBody Issue patch) {
         patch.setOid(oid);
         try {
-            return ApiResponse.ok(service.update(patch));
+            Issue updated = service.update(patch);
+            recordIssueOp("更新问题", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -147,9 +154,11 @@ public class IssueController {
                                          @RequestBody(required = false) Map<String, String> body) {
         Map<String, String> params = body == null ? Map.of() : body;
         try {
-            return ApiResponse.ok(service.transition(oid,
+            Issue updated = service.transition(oid,
                     params.get("action"), params.get("comment"), params.get("verifyResult"),
-                    params.get("rootCause"), params.get("resolution")));
+                    params.get("rootCause"), params.get("resolution"));
+            recordIssueOp("问题状态流转", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -163,7 +172,9 @@ public class IssueController {
                                                  @RequestBody(required = false) Map<String, String> body) {
         Map<String, String> params = body == null ? Map.of() : body;
         try {
-            return ApiResponse.ok(service.addComment(oid, params.get("comment")));
+            IssueActivity activity = service.addComment(oid, params.get("comment"));
+            recordIssueOp("添加问题跟踪备注", service.detail(oid), oid);
+            return ApiResponse.ok(activity);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -174,9 +185,20 @@ public class IssueController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Boolean> delete(@PathVariable String oid) {
         try {
-            return ApiResponse.ok(service.delete(oid));
+            Issue existing = service.detail(oid);
+            Boolean deleted = service.delete(oid);
+            if (Boolean.TRUE.equals(deleted)) {
+                recordIssueOp("删除问题", existing, oid);
+            }
+            return ApiResponse.ok(deleted);
         } catch (IllegalStateException e) {
             return ApiResponse.fail(403, e.getMessage());
         }
+    }
+
+    private void recordIssueOp(String action, Issue issue, String fallbackOid) {
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(issue, fallbackOid),
+                "问题", "/improve");
     }
 }

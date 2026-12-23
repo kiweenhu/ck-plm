@@ -9,6 +9,7 @@ package cn.ck.plm.product.mapper;
 
 import cn.ck.plm.product.entity.Gate;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -30,4 +31,7 @@ public interface GateMapper {
      * 裁剪：停用 / 恢复（"本项目不适用"）—— 只影响本归属单元，不删条目、可随时恢复。
      */
     int updateDisabled(String oid, boolean disabled);
+
+    /** 设置 / 清除阶段门 Deadline（null = 清除） */
+    int updateDeadline(String oid, LocalDate deadline);
 }

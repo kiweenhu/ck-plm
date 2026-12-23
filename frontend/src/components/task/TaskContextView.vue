@@ -33,9 +33,11 @@
         </div>
       </div>
       <!-- 一个实体一行看着清爽，但"一个流程带一批对象走审批"时 4 条就占掉半屏；
-           多于一条即排成两列（`is-multi`），每条仍是同一套内容 -->
+           多于一条即排成两列（`is-multi`），每条仍是同一套内容。
+           再多的（结构评审常带几十个零组件）默认只铺两行，其余收起 ——
+           这一栏是"办的是哪条对象"的确认信息，不该把下面的流程信息顶出屏幕 -->
       <div v-else class="tcv-entities" :class="{ 'is-multi': entities.length > 1 }">
-        <div v-for="entity in entities" :key="entity.entityOid" class="tcv-entity">
+        <div v-for="entity in visibleEntities" :key="entity.entityOid" class="tcv-entity">
           <a-tag color="geekblue">{{ entity.typeCode || entity.rootTypeCode || '未知类型' }}</a-tag>
           <span class="tcv-entity-name">{{ labelOf(entity) }}</span>
           <span v-if="codeOf(entity)" class="tcv-entity-code">{{ codeOf(entity) }}</span>
@@ -57,6 +59,16 @@
             查看详情
           </a-button>
         </div>
+      </div>
+      <!-- 折叠开关只在"确实还有没显示的对象"时出现：总数已在标题里，这里说清收起了几个 -->
+      <div v-if="foldable" class="tcv-fold">
+        <a-button type="link" size="small" @click="expanded = !expanded">
+          <template #icon>
+            <UpOutlined v-if="expanded" />
+            <DownOutlined v-else />
+          </template>
+          {{ expanded ? '收起' : `展开其余 ${entities.length - visibleEntities.length} 个` }}
+        </a-button>
       </div>
     </div>
 
@@ -110,10 +122,10 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { useRouter } from 'vue-router'
-import { FileSearchOutlined } from '@ant-design/icons-vue'
+import { DownOutlined, FileSearchOutlined, UpOutlined } from '@ant-design/icons-vue'
 import DocumentViewer from '@/views/product/DocumentViewer.vue'
 import { getDocument, getEngineeringDocument, resolveEntityApiPath } from '@/api'
 import { effectiveFormCode, hasOwnTaskForm, taskFormLabel } from './taskForms'
@@ -155,6 +167,34 @@ const process = computed(() => props.context?.process || null)
 /** 实际生效的表单 code：没写 formKey 的老实例按节点类型派生（否则这里会显示成"未配置"） */
 const formCode = computed(() => effectiveFormCode(props.context?.form) || task.value?.formKey || '')
 const entities = computed(() => props.context?.entities || [])
+
+// ==================== 业务实体折叠 ====================
+
+/**
+ * 默认只铺两行，其余收起。
+ *
+ * <p>为什么不是"全列出来"：结构评审一类流程会带上几十个零组件（56 个是常态），
+ * 全展开时这一栏吃掉整屏，下面的「流程信息 / 当前任务」得滚动才看得见 ——
+ * 而这里要回答的只是"这次办的是哪几条对象"，扫两眼就够，细看可以展开。
+ *
+ * <p>行数按当前列数折算：两列时一行两个，两行即 4 个；只有一个实体时是单列，两行也无意义，
+ * 因此不足一行时不出现展开开关。
+ */
+const COLLAPSED_ROWS = 2
+const expanded = ref(false)
+/** 每行几个：与样式 `.tcv-entities.is-multi` 的两列对应 */
+const columns = computed(() => (entities.value.length > 1 ? 2 : 1))
+/** 收起时最多显示几条 */
+const collapsedCount = computed(() => COLLAPSED_ROWS * columns.value)
+const visibleEntities = computed(
+  () => (expanded.value ? entities.value : entities.value.slice(0, collapsedCount.value)),
+)
+const foldable = computed(() => entities.value.length > collapsedCount.value)
+
+// 换一条任务 / 流程时收回两行：上一条展开过，下一条不该一进来就是长列表
+watch(() => props.context, () => {
+  expanded.value = false
+})
 
 // ==================== 查看详情 ====================
 
@@ -282,6 +322,20 @@ function statusColor(status) {
 /* 两列时内容更容易折行：改顶对齐，折行后标签与名称仍在一行起头处对齐 */
 .tcv-entities.is-multi .tcv-entity {
   align-items: flex-start;
+}
+
+/*
+ * 折叠开关：居中贴在两行网格下方 —— 它是"还有 N 个"的动作，
+ * 不该抢实体行的视觉重心，也不该被当成又一条实体（所以不加分隔线）。
+ */
+.tcv-fold {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.tcv-fold :deep(.ant-btn) {
+  font-size: 12px;
 }
 
 .tcv-entity-name {

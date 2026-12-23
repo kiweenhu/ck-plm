@@ -106,7 +106,7 @@ public class ProcessFormTemplateServiceImpl implements ProcessFormTemplateServic
         }
         if (isBuiltin(existing)) {
             throw new IllegalArgumentException(
-                    "「" + existing.getName() + "」是系统内置表单，不可删除（可改为停用）");
+                    "「" + existing.getName() + "」是系统默认表单（OOTB），不可删除（可改为停用）");
         }
         TenantContext.requireEditPermission(existing.getTenantOid(), "表单");
         mapper.deleteByOid(oid);

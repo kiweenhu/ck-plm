@@ -11,6 +11,8 @@ import {
   entityCandidates,
   entityLine,
   entitySubject,
+  isStructuralReviewType,
+  processingTypeGroup,
   runningBlockReason,
   sameProcessingBucket,
   sameStatus,
@@ -285,5 +287,64 @@ describe('同一批对象的准入规则', () => {
     const mixedStatus = sameProcessingBucket([draftElec, issuedElec])
     expect(mixedStatus.ok).toBe(false)
     expect(mixedStatus.reason).toContain('生命周期状态')
+  })
+})
+
+/**
+ * 结构评审的类型例外：**结构件与它的数模 / 图纸可同批**。
+ *
+ * <p>结构评审从数模进来（`openCadStartProcess`），反查出的结构件作同行者入批 ——
+ * 这是正常用法。若候选与复检都按"类型编码逐字相同"去卡，用户就会看到
+ * 「PART-202612-0037 是 结构件，与本批的 三维数模 不同」，整条入口走不通。
+ * 放宽的只有类型这一道闸：状态不一致仍要拦（那是"这道审批在推进谁"的问题）。
+ */
+describe('结构评审：结构件与工程数据可同批', () => {
+  const threeD = {
+    oid: 'd1', code: 'CAD-0001', name: '底板数模',
+    typeDefinitionCode: 'THREE_D', typeDefinitionName: '三维数模',
+    statusCode: 'DRAFT', statusName: '草稿',
+  }
+  const structural = {
+    oid: 's1', code: 'PART-202612-0037', name: '底板',
+    typeDefinitionCode: 'STRUCTURAL', typeDefinitionName: '结构件',
+    statusCode: 'DRAFT', statusName: '草稿',
+  }
+  const stdPart = { ...structural, oid: 's2', code: 'STD-0001', typeDefinitionCode: 'STD_PART' }
+  const electronic = {
+    oid: 'e1', code: 'E-1', name: '电容',
+    typeDefinitionCode: 'ELECTRONIC', typeDefinitionName: '电子元器件',
+    statusCode: 'DRAFT', statusName: '草稿',
+  }
+
+  it('归组：结构件（含标准件）与工程数据同组，电子元器件仍自成一组', () => {
+    expect(processingTypeGroup('THREE_D')).toBe(processingTypeGroup('STRUCTURAL'))
+    expect(processingTypeGroup('STD_PART')).toBe(processingTypeGroup('STRUCTURAL'))
+    expect(processingTypeGroup('SCHEMATIC')).toBe(processingTypeGroup('STRUCTURAL'))
+    expect(processingTypeGroup('ELECTRONIC')).not.toBe(processingTypeGroup('STRUCTURAL'))
+    // 大小写 / 空白容忍；类型未知时给空串（调用方据此跳过比较）
+    expect(processingTypeGroup(' three_d ')).toBe(processingTypeGroup('THREE_D'))
+    expect(processingTypeGroup(undefined)).toBe('')
+    expect(isStructuralReviewType('THREE_D')).toBe(true)
+    expect(isStructuralReviewType('ELECTRONIC')).toBe(false)
+  })
+
+  it('从数模进来，候选里能搜到结构件（不再被类型筛掉）', () => {
+    const list = entityCandidates([structural, stdPart, electronic], {
+      typeCode: 'THREE_D',
+      statusCode: 'DRAFT',
+    })
+    expect(list.map((c) => c.oid)).toEqual(['s1', 's2'])
+  })
+
+  it('复检：数模 + 结构件同批放行；状态不一致仍拦下', () => {
+    expect(sameProcessingBucket([threeD, structural, stdPart]).ok).toBe(true)
+    const bad = sameProcessingBucket([threeD, { ...structural, statusCode: 'IN_WORK' }])
+    expect(bad.ok).toBe(false)
+    expect(bad.reason).toContain('生命周期状态')
+  })
+
+  it('放宽只限这一组：电子元器件与结构件仍不能同批', () => {
+    expect(sameProcessingBucket([electronic, structural]).ok).toBe(false)
+    expect(entityCandidates([structural], { typeCode: 'ELECTRONIC' })).toEqual([])
   })
 })

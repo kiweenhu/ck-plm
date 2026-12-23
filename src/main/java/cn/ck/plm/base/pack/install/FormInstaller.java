@@ -36,11 +36,11 @@ import java.util.UUID;
  *       租户在引导装包时各得一份（表已按租户隔离）。
  *       <b>它们不走 {@code formService.create()}</b> —— 那个入口按设计强制 {@code builtin=false}
  *       （防止租户自建"假内置"），内置只能由装载入，故这里直插；</li>
- *   <li><b>行业自定义表单</b>（不写 {@code builtin}）—— 走 {@code formService.create()}，
- *       由服务层取当前租户并落 {@code builtin=false}。它们的渲染<b>同样固化在前端</b>：
- *       包在 {@code forms.json} 里「开启 + 标注 component 名」（2026-10-12 起的新范式），
- *       组件名原样落库，运行期由前端视图注册表按名解析；
- *       尚未实现组件的表单会落到兜底通用表单（不影响办理）。</li>
+ *   <li><b>行业包表单</b>（{@code forms.json} 中配置的表单）—— 同样标记 {@code builtin: true}：
+ *       它们都是系统默认提供的 OOTB 表单（组件固化在前端，包内「开启 + 标注 component 名」），
+ *       走与平台内置表单一致的保护（不可删除、契约字段不可改、可停用），只是同样由装载入器直插；
+ *       仅租户通过「业务配置 → 流程表单」自建的表单才是 {@code builtin=false}（走
+ *       {@code formService.create()}，由服务层取当前租户并强制置 false）。</li>
  * </ul>
  *
  * <h3>数据来源变迁</h3>
@@ -139,6 +139,16 @@ public class FormInstaller implements ResourceInstaller {
         }
         ProcessFormTemplate existing = formMapper.selectByCode(code);
         if (existing != null) {
+            // 行业包配置的表单都是系统默认提供的 OOTB 表单：旧版本装成 builtin=false 的，
+            // 重新安装 / 启动补齐时就地把标记升级为 true，其它可能被管理员改过的字段一律不动。
+            if (builtin && !Boolean.TRUE.equals(existing.getBuiltin())) {
+                formMapper.updateBuiltin(existing.getOid(), true);
+                log.info("表单模板 {} 标记升级为系统默认（builtin=true）", code);
+                results.add(InstallResult.updated(resourceType(), code)
+                        .why("表单模板「" + name + "」标记升级为内置（builtin=true）")
+                        .on("ck_process_form_template", existing.getOid()));
+                return;
+            }
             results.add(InstallResult.skipped(resourceType(), code,
                     existing.getBuiltin() != null && existing.getBuiltin()
                             ? "同名内置表单已存在（契约 code，跳过）"

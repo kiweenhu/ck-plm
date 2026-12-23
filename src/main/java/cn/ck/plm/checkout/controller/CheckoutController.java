@@ -10,6 +10,7 @@ import cn.ck.plm.checkout.service.api.CheckoutService;
 import cn.ck.plm.checkout.service.impl.CheckinWithBomServiceImpl;
 import cn.ck.plm.checkout.service.impl.CheckoutOperationServiceImpl;
 import cn.ck.plm.checkout.service.impl.CheckoutPackageServiceImpl;
+import cn.ck.plm.checkout.service.impl.PcbCheckinServiceImpl;
 import cn.ck.plm.iam.dto.ApiResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,15 +38,18 @@ public class CheckoutController {
     private final CheckoutOperationServiceImpl operationService;
     private final CheckoutPackageServiceImpl packageService;
     private final CheckinWithBomServiceImpl checkinWithBomService;
+    private final PcbCheckinServiceImpl pcbCheckinService;
 
     public CheckoutController(CheckoutService checkoutService,
                               CheckoutOperationServiceImpl operationService,
                               CheckoutPackageServiceImpl packageService,
-                              CheckinWithBomServiceImpl checkinWithBomService) {
+                              CheckinWithBomServiceImpl checkinWithBomService,
+                              PcbCheckinServiceImpl pcbCheckinService) {
         this.checkoutService = checkoutService;
         this.operationService = operationService;
         this.packageService = packageService;
         this.checkinWithBomService = checkinWithBomService;
+        this.pcbCheckinService = pcbCheckinService;
     }
 
     /** 我的检出列表 */
@@ -157,6 +161,56 @@ public class CheckoutController {
         } catch (Exception e) {
             log.error("检入并同步 BOM 失败: oid={}", entityOid, e);
             return ApiResponse.fail(500, "检入并同步 BOM 失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * PCB 布局图原子检入事务（创建/绑定主文件 + 登记 IPC-2581/PDF + PCBA 关联 + 检入解锁）。
+     *
+     * <pre>
+     * POST /api/checkout/pcb-checkin  (multipart/form-data)
+     * engDocumentOid=uuid        (空 = 首次检入，直接创建 PCB_LAYOUT 与 A.1)
+     * name=xxx                   (首次检入的 PCB 名称/设计名)
+     * containerOid=uuid / containerType / stageOid=uuid / folderOid=uuid  (首次检入归属)
+     * cadName / cadType / cadTool
+     * pcbaOid=uuid               (可选，建立 PCB_LAYOUT↔PCBA 关联)
+     * brd=@file                  (必填 .brd 主文件)
+     * ipc=@file                  (可选 IPC-2581 XML)
+     * pdf=@file                  (可选 PDF 预览)
+     * </pre>
+     */
+    @PostMapping(value = "/pcb-checkin", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<Map<String, Object>> pcbCheckin(
+            @RequestParam(value = "engDocumentOid", required = false) String engDocumentOid,
+            @RequestParam(value = "name", required = false) String name,
+            @RequestParam(value = "description", required = false) String description,
+            @RequestParam(value = "containerOid", required = false) String containerOid,
+            @RequestParam(value = "containerType", required = false) String containerType,
+            @RequestParam(value = "stageOid", required = false) String stageOid,
+            @RequestParam(value = "folderOid", required = false) String folderOid,
+            @RequestParam(value = "cadName", required = false) String cadName,
+            @RequestParam(value = "cadType", required = false) String cadType,
+            @RequestParam(value = "cadTool", required = false) String cadTool,
+            @RequestParam(value = "pcbaOid", required = false) String pcbaOid,
+            @RequestParam("brd") MultipartFile brd,
+            @RequestParam(value = "ipc", required = false) MultipartFile ipc,
+            @RequestParam(value = "pdf", required = false) MultipartFile pdf) {
+        try {
+            return ApiResponse.ok(pcbCheckinService.checkinPcb(
+                    engDocumentOid, name, description,
+                    containerOid, containerType, stageOid, folderOid,
+                    cadName, cadType, cadTool, pcbaOid,
+                    brd, ipc, pdf, UserContext.get()));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (IllegalStateException e) {
+            return ApiResponse.fail(409, e.getMessage());
+        } catch (IOException e) {
+            log.error("PCB 检入失败: engDocumentOid={}, name={}", engDocumentOid, name, e);
+            return ApiResponse.fail(500, "PCB 检入失败: " + e.getMessage());
+        } catch (Exception e) {
+            log.error("PCB 检入失败: engDocumentOid={}, name={}", engDocumentOid, name, e);
+            return ApiResponse.fail(500, "PCB 检入失败: " + e.getMessage());
         }
     }
 

@@ -10,6 +10,7 @@ package cn.ck.plm.product.service.api;
 import cn.ck.plm.product.dto.MethodologyInstances;
 import cn.ck.plm.product.service.impl.ProductTeamRoleResolver;
 
+import java.time.LocalDate;
 import java.util.Map;
 
 /**
@@ -48,7 +49,7 @@ public interface MethodologyInstanceService {
 
     /**
      * 裁剪一条实例：标记「本项目不适用」（{@code disabled}）或恢复；
-     * 交付件还可改强制项与**责任人**。
+     * 交付件还可改强制项与**责任人**；阶段门 / 技术评审可设置 **截止日期（deadline）**。
      *
      * <p><b>作用范围 = 本归属单元</b>（系列 / 型号）：模板与其它项目不受影响 ——
      * 与模板层"企业裁剪"（改以后新建的项目发什么）是两层，别混。
@@ -57,15 +58,31 @@ public interface MethodologyInstanceService {
      * 团队角色 = 产品经理（{@code 产品经理} / 经 {@code ck_role} 映射为 {@code PRODUCT_MANAGER}）可裁剪；
      * 管理员（{@code PLATFORM_ADMIN / TENANT_ADMIN}）豁免。判定见 {@link ProductTeamRoleResolver}。
      *
-     * @param kind      四类之一：{@code deliverable / gate / review / rule}
-     * @param oid       实例 oid
-     * @param disabled  停用（本项目不适用）或恢复；{@code null} = 不改这一项
-     * @param mandatory 改交付件的强制项；{@code null} = 不改（其余三类不支持，给了就报错）
-     * @param ownerRole 改交付件的**责任人**（角色码，如 {@code PRODUCT_MANAGER}）；
-     *                  {@code null} = 不改（其余三类不支持，给了就报错）
-     * @throws IllegalArgumentException 类别不支持 / oid 为空 / 三个字段都没给 /
-     *                                  非交付件却要改强制项或责任人 / 实例不存在
+     * <p><b>阶段门 / 技术评审截止日期</b>：设置后按「本阶段交付件的 dueOffsetDays」自动重算同阶段交付件的
+     * {@code dueDate = deadline + dueOffsetDays}；清除截止日期时同步清空这些交付件的 dueDate。
+     *
+     * @param kind             四类之一：{@code deliverable / gate / review / rule}
+     * @param oid              实例 oid
+     * @param disabled         停用（本项目不适用）或恢复；{@code null} = 不改这一项
+     * @param mandatory        改交付件的强制项；{@code null} = 不改（其余三类不支持，给了就报错）
+     * @param ownerRole        改交付件的**责任人**（角色码，如 {@code PRODUCT_MANAGER}）；
+     *                         {@code null} = 不改（其余三类不支持，给了就报错）
+     * @param deadline         阶段门 / 技术评审截止日期（{@code null} = 清除）；仅 gate / review 支持
+     * @param deadlineProvided 本次请求是否显式带了 deadline 字段
+     *                         （用于区分"没给"和"给 null 表示清除"）
+     * @throws IllegalArgumentException 类别不支持 / oid 为空 / 所有字段都没给 /
+     *                                  非交付件却要改强制项或责任人 / 非阶段门或技术评审却要改截止日期 / 实例不存在
      * @throws SecurityException        当前用户在该归属单元的团队角色不是产品经理（且非管理员）
      */
-    void tailor(String kind, String oid, Boolean disabled, Boolean mandatory, String ownerRole);
+    void tailor(String kind, String oid, Boolean disabled, Boolean mandatory, String ownerRole,
+                LocalDate deadline, boolean deadlineProvided);
+
+    /**
+     * 校验目标上市日期不早于该归属单元已有的截止日期（阶段门 / 技术评审 / 交付件）。
+     * 已设定目标上市日期后，所有截止日期均不得超过它；设置上市日期时若与现状冲突直接报错，
+     * 由用户先调整对应截止日期。
+     *
+     * @throws IllegalArgumentException 存在晚于目标上市日期的截止日期（消息中指明条目与日期）
+     */
+    void validateDeadlinesWithinTargetLaunch(String ownerOid, LocalDate targetLaunchDate);
 }

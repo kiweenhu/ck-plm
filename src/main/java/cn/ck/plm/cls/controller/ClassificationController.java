@@ -1,5 +1,6 @@
 package cn.ck.plm.cls.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.cls.entity.Classification;
@@ -25,13 +26,16 @@ public class ClassificationController {
     private final ClassificationService classificationService;
     private final ClsIbaDataService clsIbaDataService;
     private final UserService userService;
+    private final OperationActivityRecorder activityRecorder;
 
     public ClassificationController(ClassificationService classificationService,
                                      ClsIbaDataService clsIbaDataService,
-                                     UserService userService) {
+                                     UserService userService,
+                                     OperationActivityRecorder activityRecorder) {
         this.classificationService = classificationService;
         this.clsIbaDataService = clsIbaDataService;
         this.userService = userService;
+        this.activityRecorder = activityRecorder;
     }
 
     private String getCurrentTenantOid() {
@@ -52,19 +56,25 @@ public class ClassificationController {
         if (classification.getTenantOid() == null) {
             classification.setTenantOid(getCurrentTenantOid());
         }
-        return ApiResponse.ok(classificationService.create(classification));
+        Classification created = classificationService.create(classification);
+        recordClassificationOp("创建分类", created, classification.getOid());
+        return ApiResponse.ok(created);
     }
 
     @PutMapping("/{oid}")
     public ApiResponse<Classification> update(@PathVariable String oid, @RequestBody Classification classification) {
         classification.setOid(oid);
-        return ApiResponse.ok(classificationService.update(classification));
+        Classification updated = classificationService.update(classification);
+        recordClassificationOp("更新分类", updated, oid);
+        return ApiResponse.ok(updated);
     }
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         try {
+            Classification existing = classificationService.findByOid(oid);
             classificationService.delete(oid);
+            recordClassificationOp("删除分类", existing, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException | IllegalStateException e) {
             // 删除守卫（有子分类 / 被零组件、文档、类型绑定 / 有非空属性值）抛的就是这两种异常：
@@ -72,6 +82,12 @@ public class ClassificationController {
             // 否则界面上只会弹一句"服务器错误 (500)"，用户完全不知道该怎么办。
             return ApiResponse.fail(400, e.getMessage());
         }
+    }
+
+    private void recordClassificationOp(String action, Classification classification, String fallbackOid) {
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(classification, fallbackOid),
+                "分类", "/cls");
     }
 
     @GetMapping("/{oid}")

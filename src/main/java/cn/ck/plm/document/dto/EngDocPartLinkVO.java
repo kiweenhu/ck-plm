@@ -56,6 +56,12 @@ public class EngDocPartLinkVO {
      * <p>PCBA 的「关联原理图」卡片据此跳转 Design View；为空表示这份工程数据不是原理图。
      */
     private String ecadSchematicOid;
+    /**
+     * 对应的 PCB 布局图 IPC-2581 轻量化记录 oid（仅 PCB_LAYOUT 且有轻量化产物时有值）。
+     *
+     * <p>PCBA 的「PCBA 布局图」卡片据此提供 IPC-2581 浏览入口。
+     */
+    private String pcbVisualizationOid;
 
     // ==================== 构建规则 ====================
 
@@ -116,6 +122,9 @@ public class EngDocPartLinkVO {
 
     public String getEcadSchematicOid() { return ecadSchematicOid; }
     public void setEcadSchematicOid(String ecadSchematicOid) { this.ecadSchematicOid = ecadSchematicOid; }
+
+    public String getPcbVisualizationOid() { return pcbVisualizationOid; }
+    public void setPcbVisualizationOid(String pcbVisualizationOid) { this.pcbVisualizationOid = pcbVisualizationOid; }
 
     public String getAssocType() { return assocType; }
     public void setAssocType(String assocType) { this.assocType = assocType; }

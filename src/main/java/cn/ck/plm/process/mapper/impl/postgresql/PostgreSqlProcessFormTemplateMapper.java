@@ -43,6 +43,11 @@ public interface PostgreSqlProcessFormTemplateMapper extends ProcessFormTemplate
     int update(ProcessFormTemplate template);
 
     @Override
+    @Update("UPDATE " + TABLE + " SET builtin = #{builtin}, updated_at = CURRENT_TIMESTAMP "
+            + "WHERE oid = #{oid}")
+    int updateBuiltin(@Param("oid") String oid, @Param("builtin") boolean builtin);
+
+    @Override
     @Delete("DELETE FROM " + TABLE + " WHERE oid = #{oid}")
     int deleteByOid(@Param("oid") String oid);
 

@@ -7,6 +7,7 @@
 
 package cn.ck.plm.functional.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.functional.dto.FunctionalVO;
 import cn.ck.plm.functional.entity.FunctionalEntity;
@@ -27,14 +28,17 @@ public class FunctionalController {
 
     private final FunctionalService FunctionalService;
     private final SoftTypeInstanceService softTypeInstanceService;
+    private final OperationActivityRecorder activityRecorder;
 
     /** 能力宿主 code（与 TypeDefinition.rootTypeCode 一致） */
     private static final String HOST = "FUNCTIONAL";
 
     public FunctionalController(FunctionalService FunctionalService,
-                                SoftTypeInstanceService softTypeInstanceService) {
+                                SoftTypeInstanceService softTypeInstanceService,
+                                OperationActivityRecorder activityRecorder) {
         this.FunctionalService = FunctionalService;
         this.softTypeInstanceService = softTypeInstanceService;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -48,7 +52,11 @@ public class FunctionalController {
             Object typeCode = body.get("typeDefinitionCode");
             SoftTypeInstanceResult result = softTypeInstanceService.createForHost(
                     HOST, typeCode != null ? typeCode.toString() : HOST, body);
-            return ApiResponse.ok((FunctionalEntity) result.getEntity());
+            FunctionalEntity created = (FunctionalEntity) result.getEntity();
+            String effectiveType = created.getTypeDefinitionCode() != null
+                    ? created.getTypeDefinitionCode() : (typeCode != null ? typeCode.toString() : HOST);
+            recordFunctionalOp("创建系统", effectiveType, created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (Exception e) {
@@ -65,7 +73,11 @@ public class FunctionalController {
     public ApiResponse<FunctionalEntity> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             Object entity = softTypeInstanceService.updateForHost(HOST, oid, body);
-            return ApiResponse.ok((FunctionalEntity) entity);
+            FunctionalEntity updated = (FunctionalEntity) entity;
+            String effectiveType = updated.getTypeDefinitionCode() != null
+                    ? updated.getTypeDefinitionCode() : HOST;
+            recordFunctionalOp("更新系统", effectiveType, updated, null);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -77,8 +89,31 @@ public class FunctionalController {
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        Object detail = detailForLog(oid);
         FunctionalService.delete(oid);
+        String typeCode = null;
+        if (detail instanceof Map) {
+            Object code = ((Map<?, ?>) detail).get("typeDefinitionCode");
+            typeCode = code != null ? code.toString() : null;
+        }
+        recordFunctionalOp("删除系统", typeCode, detail, oid);
         return ApiResponse.ok();
+    }
+
+    private void recordFunctionalOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String effectiveType = typeCode != null ? typeCode : HOST;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, "系统"),
+                "/product");
+    }
+
+    private Object detailForLog(String oid) {
+        try {
+            return softTypeInstanceService.getForHost(HOST, oid, null);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

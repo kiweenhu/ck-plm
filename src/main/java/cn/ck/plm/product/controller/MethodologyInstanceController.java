@@ -22,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 /**
@@ -73,13 +75,17 @@ public class MethodologyInstanceController {
     }
 
     /**
-     * 裁剪一条实例 —— <b>实例层</b>：「本项目不适用」（停用 / 恢复）；交付件还可改强制项与责任人。
+     * 裁剪一条实例 —— <b>实例层</b>：「本项目不适用」（停用 / 恢复）；交付件还可改强制项与责任人；
+     * 阶段门 / 技术评审可设置 / 清除截止日期（设置后自动重算同阶段交付件的 dueDate）。
      *
      * <pre>
      * PATCH /api/instances/deliverable/{oid}   { "disabled": true }              标记本项目不适用
      * PATCH /api/instances/deliverable/{oid}   { "mandatory": false }            改「强制 ↔ 可选」
      * PATCH /api/instances/deliverable/{oid}   { "ownerRole": "SYSTEM_ENGINEER" } 改责任人
      * PATCH /api/instances/gate/{oid}          { "disabled": false }             恢复
+     * PATCH /api/instances/gate/{oid}          { "deadline": "2026-12-31" }      设置截止日期
+     * PATCH /api/instances/gate/{oid}          { "deadline": null }              清除截止日期
+     * PATCH /api/instances/review/{oid}        { "deadline": "2026-12-31" }      技术评审设置截止日期
      * </pre>
      *
      * <p><b>权限是项目级的（2026-10-14 起）</b>：由"我在<b>该系列 / 型号团队</b>里的角色"决定 ——
@@ -94,7 +100,20 @@ public class MethodologyInstanceController {
             Boolean disabled = boolOrNull(body == null ? null : body.get("disabled"));
             Boolean mandatory = boolOrNull(body == null ? null : body.get("mandatory"));
             String ownerRole = strOrNull(body == null ? null : body.get("ownerRole"));
-            instanceService.tailor(kind, oid, disabled, mandatory, ownerRole);
+            boolean deadlineProvided = body != null && body.containsKey("deadline");
+            LocalDate deadline = null;
+            if (deadlineProvided) {
+                Object raw = body.get("deadline");
+                String text = raw == null ? null : String.valueOf(raw).trim();
+                if (text != null && !text.isEmpty()) {
+                    try {
+                        deadline = LocalDate.parse(text);
+                    } catch (DateTimeParseException e) {
+                        return ApiResponse.fail(400, "deadline 格式应为 yyyy-MM-dd");
+                    }
+                }
+            }
+            instanceService.tailor(kind, oid, disabled, mandatory, ownerRole, deadline, deadlineProvided);
             return ApiResponse.ok();
         } catch (SecurityException e) {
             return ApiResponse.fail(403, e.getMessage());

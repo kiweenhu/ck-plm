@@ -25,6 +25,17 @@ public interface CheckoutProvider {
     /** 查询指定用户检出的所有该类型实体 */
     List<CheckoutVO> findCheckedOutByUser(String userOid);
 
+    /**
+     * 该类型是否在「我的检出」列表里单列。
+     *
+     * <p>默认列出。若某类对象的检出状态只是另一份平台对象的镜像（如 ECAD 原理图检出时
+     * 同步把关联的工程数据也锁上，列表由工程数据那一行代表），覆盖为 false，
+     * 避免同一个逻辑对象在列表里出现两行。
+     */
+    default boolean listedInMyCheckouts() {
+        return true;
+    }
+
     /** 执行检出操作 */
     void checkout(String entityOid, String comment, String user);
 

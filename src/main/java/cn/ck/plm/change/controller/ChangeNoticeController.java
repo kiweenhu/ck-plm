@@ -7,6 +7,7 @@
 
 package cn.ck.plm.change.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.change.entity.ChangeAffectedObject;
 import cn.ck.plm.change.entity.ChangeNotice;
@@ -51,10 +52,13 @@ public class ChangeNoticeController {
 
     private final ChangeNoticeService service;
     private final JdbcTemplate jdbcTemplate;
+    private final OperationActivityRecorder activityRecorder;
 
-    public ChangeNoticeController(ChangeNoticeService service, JdbcTemplate jdbcTemplate) {
+    public ChangeNoticeController(ChangeNoticeService service, JdbcTemplate jdbcTemplate,
+                                  OperationActivityRecorder activityRecorder) {
         this.service = service;
         this.jdbcTemplate = jdbcTemplate;
+        this.activityRecorder = activityRecorder;
     }
 
     @GetMapping
@@ -104,7 +108,9 @@ public class ChangeNoticeController {
     @PostMapping
     public ApiResponse<ChangeNotice> create(@RequestBody ChangeNotice notice) {
         try {
-            return ApiResponse.ok(service.create(notice));
+            ChangeNotice created = service.create(notice);
+            recordNoticeOp("创建变更通告", created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -116,7 +122,9 @@ public class ChangeNoticeController {
     public ApiResponse<ChangeNotice> update(@PathVariable String oid, @RequestBody ChangeNotice patch) {
         patch.setOid(oid);
         try {
-            return ApiResponse.ok(service.update(patch));
+            ChangeNotice updated = service.update(patch);
+            recordNoticeOp("更新变更通告", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -129,7 +137,9 @@ public class ChangeNoticeController {
                                                 @RequestBody(required = false) Map<String, String> body) {
         Map<String, String> params = body == null ? Map.of() : body;
         try {
-            return ApiResponse.ok(service.transition(oid, params.get("action"), params.get("comment")));
+            ChangeNotice updated = service.transition(oid, params.get("action"), params.get("comment"));
+            recordNoticeOp("变更通告状态流转", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -152,7 +162,9 @@ public class ChangeNoticeController {
         }
         Map<String, String> params = body == null ? Map.of() : body;
         try {
-            return ApiResponse.ok(service.setStatusByAdmin(oid, params.get("status"), params.get("reason")));
+            ChangeNotice updated = service.setStatusByAdmin(oid, params.get("status"), params.get("reason"));
+            recordNoticeOp("设置变更通告状态", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
@@ -163,12 +175,23 @@ public class ChangeNoticeController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Boolean> delete(@PathVariable String oid) {
         try {
-            return ApiResponse.ok(service.delete(oid));
+            ChangeNotice existing = service.detail(oid);
+            Boolean deleted = service.delete(oid);
+            if (Boolean.TRUE.equals(deleted)) {
+                recordNoticeOp("删除变更通告", existing, oid);
+            }
+            return ApiResponse.ok(deleted);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (IllegalStateException e) {
             return ApiResponse.fail(403, e.getMessage());
         }
+    }
+
+    private void recordNoticeOp(String action, ChangeNotice entity, String fallbackOid) {
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                "变更通告", "/change");
     }
 
     @GetMapping("/{oid}/affected-objects")

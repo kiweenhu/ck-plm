@@ -28,6 +28,9 @@ public class Review extends WithoutVersionEntity implements TenantEntity {
     /** 归属于哪个阶段（↔ ck_stage.code）；技术评审直接挂阶段，2026-10-29 起为主归属 */
     private String stageKey;
 
+    /** 截止日期（Deadline）：实例化后由产品经理设置；设置后自动计算本阶段交付件的 dueDate */
+    private java.time.LocalDate deadline;
+
     /** 服务于哪道门（↔ ck_gate.code）；技术门层已取消，仅老数据有值（前端取阶段时回落用） */
     private String gate;
 
@@ -112,6 +115,9 @@ public class Review extends WithoutVersionEntity implements TenantEntity {
 
     public String getStageKey() { return stageKey; }
     public void setStageKey(String stageKey) { this.stageKey = stageKey; }
+
+    public java.time.LocalDate getDeadline() { return deadline; }
+    public void setDeadline(java.time.LocalDate deadline) { this.deadline = deadline; }
 
     public String getGate() { return gate; }
     public void setGate(String gate) { this.gate = gate; }

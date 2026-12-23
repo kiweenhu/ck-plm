@@ -2605,7 +2605,8 @@ export function listMethodologyInstances(ownerOid) {
 }
 
 /**
- * 裁剪一条方法论实例（**实例层**）：「本项目不适用」（停用 / 恢复），交付件还可改强制项。
+ * 裁剪一条方法论实例（**实例层**）：「本项目不适用」（停用 / 恢复），交付件还可改强制项 / 责任人，
+ * 阶段门 / 技术评审可设置截止日期。
  *
  * <p>与模板层「企业裁剪」（业务配置 → 模型定义）是两层 —— 这里只动本系列 / 型号的实例，
  * 模板与其它项目不受影响。权限限产品经理（PRODUCT_MANAGER）与租户管理员（TENANT_ADMIN），
@@ -2613,8 +2614,9 @@ export function listMethodologyInstances(ownerOid) {
  *
  * @param {'deliverable'|'gate'|'review'|'rule'} kind
  * @param {string} oid 实例 oid
- * @param {{disabled?: boolean, mandatory?: boolean}} payload 至少给一个字段；
- *        mandatory 只对 deliverable 有效（其余三类给了会报 400）
+ * @param {{disabled?: boolean, mandatory?: boolean, ownerRole?: string, deadline?: string|null}} payload
+ *        至少给一个字段；mandatory / ownerRole 只对 deliverable 有效，
+ *        deadline 只对 gate / review 有效（字符串 yyyy-MM-dd，null = 清除；设置后自动重算同阶段交付件 dueDate）
  */
 export function tailorInstance(kind, oid, payload) {
   return request.patch(`/instances/${kind}/${oid}`, payload)
@@ -3401,6 +3403,18 @@ export function getLatestCadVisualization(engDocIterationOid) {
 export function getLatestEcadVisualization(schematicOid) {
   return request.get('/ecad-visualizations/latest', {
     params: { schematicOid },
+    skipErrorToast: true
+  })
+}
+
+/**
+ * 查询 PCB 布局图最近一次检入的 IPC-2581 轻量化产物。
+ *
+ * <p>返回 IPC-2581 文件的 {@code url}/{@code downloadUrl}；尚未登记时后端返回 404。
+ */
+export function getLatestPcbVisualization(engDocumentOid) {
+  return request.get('/pcb-visualizations/latest', {
+    params: { engDocumentOid },
     skipErrorToast: true
   })
 }

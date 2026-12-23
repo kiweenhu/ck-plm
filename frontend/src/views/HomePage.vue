@@ -49,10 +49,22 @@
           >
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'code'">
-                <a-tag color="blue" size="small" :title="record.code || '-'">{{ record.code || '-' }}</a-tag>
+                <!-- 编码一律显示（即便原理图这类对象的编码与名称同值 —— 编码就是它现在的编号）：
+                     长编码在列宽内截断、悬停看全称，绝不越过列宽压到「名称」列上 -->
+                <a-tag
+                  v-if="record.code"
+                  color="blue" size="small" class="checkout-code-tag"
+                  :title="record.code"
+                >{{ record.code }}</a-tag>
+                <span v-else class="checkout-code-empty">—</span>
               </template>
               <template v-else-if="column.key === 'name'">
-                <a @click="goToEntity(record)">{{ record.name || '-' }}</a>
+                <a
+                  class="checkout-name"
+                  :class="{ 'is-loading': docLoadingOid === record.oid }"
+                  :title="record.name || ''"
+                  @click="goToEntity(record)"
+                >{{ record.name || '-' }}</a>
               </template>
               <template v-else-if="column.key === 'entityType'">
                 <a-tag :color="entityTypeColor(record.entityType)" size="small">{{ record.entityTypeName || record.entityType }}</a-tag>
@@ -72,7 +84,7 @@
             <EyeOutlined class="card-title-icon" />最近访问
           </template>
           <template #extra>
-            <a-button type="link" size="small">查看全部</a-button>
+            <a-button type="link" size="small" @click="goAllAccess">查看全部</a-button>
           </template>
           <!--
             2/5 窄栏里排不下"名称 / 类型 / 时间"三列（时间列会被挤到最右侧、还常折行）。
@@ -108,7 +120,7 @@
             <ThunderboltOutlined class="card-title-icon card-title-icon-warn" />最近操作
           </template>
           <template #extra>
-            <a-button type="link" size="small" @click="$router.push('/system/log')">全部日志</a-button>
+            <a-button type="link" size="small" @click="goAllLogs">全部日志</a-button>
           </template>
           <!-- 与「最近访问」同一套排法：一行一件事 —— 操作名一行，目标 + 相对时间做第二行灰字。
                颜色（登录绿 / 检出橙 / 删除红…）保留在操作名前的小圆点上，不再靠时间轴的颜色 -->
@@ -137,6 +149,9 @@
         </a-card>
       </a-col>
     </a-row>
+
+    <!-- 文档 / 工程数据没有独立详情路由：复用产品线的详情抽屉（与任务办理页同一套口径） -->
+    <DocumentViewer v-model:visible="docViewerVisible" :doc="docViewerDoc" @close="docViewerVisible = false" />
   </div>
 </template>
 
@@ -147,9 +162,10 @@ import { useUserStore } from '@/stores/user'
 import { message } from 'ant-design-vue'
 import { EyeOutlined, LockOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
 import { getRecentAccess, getRecentOperations, recordAccess, fetchFromServer } from '@/composables/useActivity'
-import { getMyCheckouts, getMyTaskStats } from '@/api'
+import { getMyCheckouts, getMyTaskStats, getDocument, getEngineeringDocument } from '@/api'
 import MyTodoTasks from '@/components/MyTodoTasks.vue'
 import MyRecentObjects from '@/components/MyRecentObjects.vue'
+import DocumentViewer from '@/views/product/DocumentViewer.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -171,12 +187,12 @@ const operationColumns = [
 ]
 
 /**
- * 右栏「最近访问 / 最近操作」各自显示前 4 条。
+ * 右栏「最近访问 / 最近操作」各自显示前 5 条。
  *
  * <p>取同一个值不是偷懒：这两张卡片并排，条数不同就会一高一矮；
  * 数据侧本来就各取了 20 条，这里只决定"露出多少"，更多记录从卡片右上进去看。
  */
-const RECENT_LIMIT = 4
+const RECENT_LIMIT = 5
 
 // 行 key：访问项没有 id（用路径），远端流水也没有 id（用动作 + 时间）——
 // 不给稳的 key，表格会退化成按下标复用行，合并本地/远端数据后容易串行
@@ -215,6 +231,16 @@ function goTaskCenter() {
   router.push('/workflow/task')
 }
 
+/** 最近访问 →「查看全部」：操作日志页筛「页面访问」（ACCESS） */
+function goAllAccess() {
+  router.push({ path: '/log', query: { activityType: 'ACCESS' } })
+}
+
+/** 最近操作 →「全部日志」：操作日志页（路由是 /log，不是 /system/log） */
+function goAllLogs() {
+  router.push('/log')
+}
+
 /** 检出数点了就地滚到「我的检出」卡片 —— 本来就在同屏，跳页反而多一步 */
 function scrollToCheckouts() {
   document.getElementById('my-checkouts')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -222,20 +248,94 @@ function scrollToCheckouts() {
 
 // 列宽按"左栏只占 3/5"来配：编码/类型这种标识类窄一点，名称留出弹性
 const checkoutColumns = [
-  { title: '编码', dataIndex: 'code', key: 'code', width: 145 },
+  { title: '编码', dataIndex: 'code', key: 'code', width: 130, ellipsis: true },
   { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
-  { title: '类型', dataIndex: 'entityType', key: 'entityType', width: 70 },
-  { title: '检出时间', dataIndex: 'checkedOutAt', key: 'checkedOutAt', width: 140 }
+  // 类型列按最长标签「工程数据」留宽：70 时标签几乎贴边，折行会把行高撑起来
+  { title: '类型', dataIndex: 'entityType', key: 'entityType', width: 84 },
+  { title: '检出时间', dataIndex: 'checkedOutAt', key: 'checkedOutAt', width: 134 }
 ]
 
+/** 类型标签配色：与「我最近创建/修改的对象」同一张表，另加原理图（ECAD）单独一色 */
 function entityTypeColor(type) {
-  const map = { DOCUMENT: 'blue', PART: 'purple' }
+  const map = {
+    PART: 'purple',
+    DOCUMENT: 'blue',
+    ENG_DOCUMENT: 'cyan',
+    ECAD_SCHEMATIC: 'green',
+  }
   return map[type] || 'default'
 }
 
+/** 文档 / 工程数据详情抽屉（没有独立路由，复用产品线那一套；见 DocumentViewer） */
+const docViewerVisible = ref(false)
+const docViewerDoc = ref(null)
+/** 正在回查详情的对象 oid：同一时刻只回查一个，防连点 */
+const docLoadingOid = ref('')
+
+/**
+ * 点「我的检出」里的名称 → 打开对应对象的查看页。
+ *
+ * <p><b>不用后端给的 {@code linkPath}</b>：那是模块级入口（/part、/ecad、/resource），
+ * 不带对象 oid —— `/ecad` 甚至不是前端路由，点了没有正确落点；就算能打开也只是一张列表，
+ * 还得自己在里面再找。这里按实体类型 + oid 直达：
+ * <ul>
+ *   <li>部件（PART）→ 部件详情页 /part/:oid（不带迭代，看该大版本最新）；</li>
+ *   <li>原理图（ECAD_SCHEMATIC）→ 原理图浏览页 /product/schematic-view/:schematicOid；</li>
+ *   <li>文档 / 工程数据 → 复用产品线详情抽屉（这两类没有独立详情路由）；</li>
+ *   <li>其它类型 → 只给提示，不链到打不开的地址。</li>
+ * </ul>
+ */
 function goToEntity(record) {
-  if (record.linkPath) router.push(record.linkPath)
-  else message.info(`尚未配置跳转: ${record.name}`)
+  const oid = record?.oid
+  const type = record?.entityType
+  if (!oid) return
+  if (type === 'PART') {
+    router.push({ name: 'PartDetail', params: { oid } })
+    return
+  }
+  if (type === 'ECAD_SCHEMATIC') {
+    router.push({
+      name: 'SchematicViewer',
+      params: { schematicOid: oid },
+      // 与产品线列表点原理图缩略图同一组参数：编码 / 名称 / 版本用于页头显示
+      query: {
+        code: record.code || undefined,
+        title: record.name || undefined,
+        version: record.displayVersion || undefined,
+      },
+    })
+    return
+  }
+  if (type === 'DOCUMENT' || type === 'ENG_DOCUMENT') {
+    openDocDetail(record)
+    return
+  }
+  message.info(`暂不支持跳转到该类型对象: ${record.name || oid}`)
+}
+
+/**
+ * 文档 / 工程数据走抽屉：检出记录本身只有编码 / 名称（没有状态、属性、附件），
+ * 按类型回查一次 master 详情再打开 —— 与任务办理页「查看详情」同一条路。
+ */
+async function openDocDetail(record) {
+  const oid = record?.oid
+  if (!oid || docLoadingOid.value) return
+  docLoadingOid.value = oid
+  try {
+    const res = record.entityType === 'DOCUMENT'
+      ? await getDocument(oid)
+      : await getEngineeringDocument(oid)
+    if (res?.code === 200 && res.data) {
+      docViewerDoc.value = { ...res.data, oid }
+      docViewerVisible.value = true
+    } else {
+      message.error(res?.message || '加载详情失败')
+    }
+  } catch (e) {
+    message.error('加载详情失败: ' + (e?.response?.data?.message || e?.message || '网络错误'))
+  } finally {
+    docLoadingOid.value = ''
+  }
 }
 
 /**
@@ -425,6 +525,40 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * 我的检出：编码标签与名称都限宽截断 —— 原理图这类对象的编码可能很长（与名称同值），
+ * 不截断会越过列宽压到隔壁「名称」列上，看起来像同一串字重叠了两遍。
+ * 全称放 title 里，悬停可见。
+ */
+.checkout-code-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* 编码为空时的占位：轻灰横杠，不抢名称的注意力 */
+.checkout-code-empty {
+  color: #bfbfbf;
+}
+
+.checkout-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* 回查详情的那一下：变淡 + 进度光标，避免连点重复请求 */
+.checkout-name.is-loading {
+  opacity: 0.55;
+  cursor: progress;
 }
 
 </style>

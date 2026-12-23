@@ -64,6 +64,7 @@ public class PartCheckoutProvider implements CheckoutProvider {
     private final PartReferenceLinkMapper referenceLinkMapper;
     /** 状态 code → 显示名（列表给"人看得懂"的那个字，见 LifecycleStatusService#displayName） */
     private final LifecycleStatusService lifecycleStatusService;
+    private final CheckoutTypeNameResolver typeNameResolver;
 
     public PartCheckoutProvider(PartMapper partMapper, PartIterationMapper iterationMapper,
                                  UserActivityMapper activityMapper,
@@ -74,7 +75,8 @@ public class PartCheckoutProvider implements CheckoutProvider {
                                  EngDocPartLinkMapper engDocPartLinkMapper,
                                  PartDescribeLinkMapper describeLinkMapper,
                                  PartReferenceLinkMapper referenceLinkMapper,
-                                 LifecycleStatusService lifecycleStatusService) {
+                                 LifecycleStatusService lifecycleStatusService,
+                                 CheckoutTypeNameResolver typeNameResolver) {
         this.partMapper = partMapper;
         this.iterationMapper = iterationMapper;
         this.activityMapper = activityMapper;
@@ -86,6 +88,7 @@ public class PartCheckoutProvider implements CheckoutProvider {
         this.describeLinkMapper = describeLinkMapper;
         this.referenceLinkMapper = referenceLinkMapper;
         this.lifecycleStatusService = lifecycleStatusService;
+        this.typeNameResolver = typeNameResolver;
     }
 
     @Override
@@ -110,7 +113,8 @@ public class PartCheckoutProvider implements CheckoutProvider {
             vo.setName(part.getName());
             vo.setCode(part.getNumber());
             vo.setEntityType("PART");
-            vo.setEntityTypeName("部件");
+            vo.setEntityTypeName(typeNameResolver.resolve(
+                    part.getTypeDefinitionCode(), part.getTenantOid(), "部件"));
             vo.setDisplayVersion(iter.getRevision() + "." + iter.getIteration());
             vo.setCheckedOutBy(iter.getCheckedOutBy());
             vo.setCheckedOutComment(iter.getCheckedOutComment());

@@ -1,5 +1,5 @@
 {
-  "note": "平台内置的流程表单（引擎与前端的渲染契约）。这三张是约定：前端 dsl-core/forms.ts 按 code 派发到同名 Vue 组件，DSL 的 formRef、编译出的 flowable:formKey、运行期渲染都用同一个 code —— 故 code 一经发布不可改。component 与 code 同值（表示有专属 Vue 渲染器）；builtin=true 表示系统内置（不可删除、契约字段不可改，但租户可停用自己那张）。\n\n2026-10-10 起：本资源由空数组改为承载这三张内置表单 —— 原先由后端 ProcessFormTemplateInitializer 在启动时登记平台租户，现改为随本包播种（与生命周期 / 编码规则 / 计量单位 / 视图同一模式），由 IndustryPackBootstrap 在启动时装到平台租户；租户在引导装包时各得一份（表已按租户隔离）。本文件与前端 dsl-core/forms.ts 是同一契约的两端，code 必须一字不差。\n\n2026-11-18 通用件升级认定补两张行业表单（gen-part-upgrade-approval / gen-part-upgrade-countersign）：共用前端 PartUsedByPanel 只读展示待认定零件的反向 BOM（可逐层上溯到顶层型号），结论区分别复用内置审批意见 / 会签表单。两张表单的 code 写进 gen-part-upgrade 流程对应节点的 formRef，编进 BPMN 的 flowable:formKey；只装包不改 DSL 不会生效。",
+  "note": "平台内置的流程表单（引擎与前端的渲染契约）。这三张是约定：前端 dsl-core/forms.ts 按 code 派发到同名 Vue 组件，DSL 的 formRef、编译出的 flowable:formKey、运行期渲染都用同一个 code —— 故 code 一经发布不可改。component 与 code 同值（表示有专属 Vue 渲染器）；builtin=true 表示系统默认提供的 OOTB 表单（不可删除、契约字段不可改，但租户可停用自己那张）。行业包中声明的所有表单（包括本文件后续的变更域 / 通用件表单）均统一标记 builtin=true，不再用 component 反推 OOTB。\n\n2026-10-10 起：本资源由空数组改为承载这三张内置表单 —— 原先由后端 ProcessFormTemplateInitializer 在启动时登记平台租户，现改为随本包播种（与生命周期 / 编码规则 / 计量单位 / 视图同一模式），由 IndustryPackBootstrap 在启动时装到平台租户；租户在引导装包时各得一份（表已按租户隔离）。本文件与前端 dsl-core/forms.ts 是同一契约的两端，code 必须一字不差。\n\n2026-11-18 通用件升级认定补两张行业表单（gen-part-upgrade-approval / gen-part-upgrade-countersign）：共用前端 PartUsedByPanel 只读展示待认定零件的反向 BOM（可逐层上溯到顶层型号），结论区分别复用内置审批意见 / 会签表单。两张表单的 code 写进 gen-part-upgrade 流程对应节点的 formRef，编进 BPMN 的 flowable:formKey；只装包不改 DSL 不会生效。",
   "forms": [
     {
       "code": "CKPLM_SETUP_ASSIGNEE",
@@ -33,7 +33,7 @@
       "name": "变更请求影响分析会签",
       "nodeTypes": "COUNTERSIGN_APPROVAL",
       "component": "EcrImpactCountersignForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 40,
       "description": "行业表单（component 指向前端 EcrImpactCountersignForm）：只读展示变更请求全貌 —— 原因 / 建议方案 / 预估受影响对象 / 补充材料，会签人按专业给出影响程度、关注点与评估说明；结论同时写入流程变量（按任务分键）与会签意见"
     },
@@ -42,7 +42,7 @@
       "name": "变更请求 CCB 决策会签",
       "nodeTypes": "COUNTERSIGN_APPROVAL",
       "component": "EcrCcbDecisionForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 50,
       "description": "行业表单（component 指向前端 EcrCcbDecisionForm）：在变更请求全貌与影响分析结论之上做集体决策 —— 结论（批准 / 有条件批准 / 驳回）、决策意见、九项 CCB 考量逐项结论、有条件批准时的附加条件 / 责任人 / 目标日期 / ECN 要求；结论写入流程变量（按任务分键）与会签意见"
     },
@@ -51,7 +51,7 @@
       "name": "变更通告审批",
       "nodeTypes": "APPROVAL",
       "component": "EcnReviewForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 60,
       "description": "行业表单（component 指向前端 EcnReviewForm）：只读展示变更通告全貌 —— 变更原因 / 建议方案 / 来源 ECR / 影响初判 / 受影响对象 / 更改事项清单，审批人据此给出同意或驳回与意见；能否驳回、退回位置、意见是否必填全部取自 DSL 节点声明"
     },
@@ -60,7 +60,7 @@
       "name": "变更通告会签",
       "nodeTypes": "COUNTERSIGN_APPROVAL",
       "component": "EcnCountersignForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 70,
       "description": "行业表单（component 指向前端 EcnCountersignForm）：在变更通告全貌之上按专业确认「这一段怎么改」—— 专业 / 需协调的方面 / 实施说明 / 结论；结论写入流程变量（按任务分键）与会签意见"
     },
@@ -69,7 +69,7 @@
       "name": "变更任务确认与派发",
       "nodeTypes": "TASK",
       "component": "EcnTaskPlanForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 80,
       "description": "行业表单（component 指向前端 EcnTaskPlanForm）：审批通过后、派发子流程前，由变更管理员确认更改事项清单 —— 新增 / 编辑 / 删除任务（标题、类型、责任人、计划、说明），提交时把清单写成流程变量 changeTaskList，供「变更任务自动分发」子流程按 1:M 拉起实例"
     },
@@ -78,7 +78,7 @@
       "name": "执行变更任务",
       "nodeTypes": "TASK",
       "component": "EcnTaskExecuteForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 90,
       "description": "行业表单（component 指向前端 EcnTaskExecuteForm）：变更任务子流程的办理节点 —— 展示变更通告摘要、任务说明与本任务关联的变更对象（变更前 → 变更后、执行状态）；「获取变更权限」逐个检出本任务的对象（加锁 + 工作副本），执行人随后到零件 / 文档 / 工程数据里修改并检入，新大版本由下游「执行变更修订」节点统一产出"
     },
@@ -87,7 +87,7 @@
       "name": "变更任务审批设置参与者",
       "nodeTypes": "SET_ASSIGNEE,CHANGE_TASK_SETUP",
       "component": "EcnTaskApproveSetupForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 95,
       "description": "行业表单（component 指向前端 EcnTaskApproveSetupForm）：挂在「设置审批人」节点上 —— 上半屏展示本变更任务已修订的对象与新版本（审批人据此判断该派给谁审），下半屏列出下游审批 / 会签 / 办理活动并逐个挑人，提交时写入 ckplmSetupAssignees_{节点id} 变量"
     },
@@ -96,7 +96,7 @@
       "name": "变更任务执行结果审批",
       "nodeTypes": "APPROVAL",
       "component": "EcnTaskApprovalForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 96,
       "description": "行业表单（component 指向前端 EcnTaskApprovalForm）：变更任务流程的审批节点 —— 只读展示本任务修订的对象与新版本（被修订版本 → 修订后版本），下方给出同意 / 驳回与审批意见；驳回目标与意见必填仍按 DSL 节点声明解释"
     },
@@ -105,7 +105,7 @@
       "name": "变更任务执行结果会签",
       "nodeTypes": "COUNTERSIGN_APPROVAL",
       "component": "EcnTaskCountersignForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 97,
       "description": "行业表单（component 指向前端 EcnTaskCountersignForm）：变更任务流程的会签节点 —— 只读展示本任务修订的对象与新版本，并列出会签进度（谁同意 / 驳回、规则），本人只给结论与意见；聚合规则按 DSL 节点声明解释"
     },
@@ -114,7 +114,7 @@
       "name": "变更结果汇总确认",
       "nodeTypes": "TASK",
       "component": "EcnTaskSummaryForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 98,
       "description": "行业表单（component 指向前端 EcnTaskSummaryForm）：变更通告在「派发变更任务」子流程之后、结束之前的汇总节点 —— 只读展示通告全貌、受影响对象执行状态与全部更改事项的状态/完成时间；提交前先校验任务是否都已完成、对象是否都已执行（真正的门槛在后端 ChangeNoticeService#completeByProcess），确认通过后由 change.completeNotice 把通告落「已完成」"
     },
@@ -123,7 +123,7 @@
       "name": "通用件升级认定审批",
       "nodeTypes": "APPROVAL",
       "component": "GenPartUpgradeApprovalForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 110,
       "description": "行业表单（component 指向前端 GenPartUpgradeApprovalForm）：通用件升级认定流程的领导审批节点 —— 上方只读展示待认定零件的被引用情况（直接父件、BOM 用量、引用方式，可逐层向上追溯到顶层型号），审批人据此判断是否跨型号复用；下方同意 / 驳回与意见复用内置审批意见表单，驳回目标与意见必填仍按 DSL 节点声明解释"
     },
@@ -132,7 +132,7 @@
       "name": "通用件升级认定会签",
       "nodeTypes": "COUNTERSIGN_APPROVAL",
       "component": "GenPartUpgradeCountersignForm",
-      "builtin": false,
+      "builtin": true,
       "sortOrder": 111,
       "description": "行业表单（component 指向前端 GenPartUpgradeCountersignForm）：通用件升级认定流程的工程会签节点 —— 与领导审批看同一块「零件被引用情况」只读面板，会签人据此判断复用价值；会签通过规则、他人进度与本人一票复用内置会签表单，聚合规则按 DSL 节点声明解释"
     }

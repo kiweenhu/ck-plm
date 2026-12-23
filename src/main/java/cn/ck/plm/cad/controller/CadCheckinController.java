@@ -761,8 +761,10 @@ public class CadCheckinController {
             String partOid = findPartOidByEngDoc(engDocOid);
             AutoBomPartRef partRef;
             if (partOid == null) {
+                // 检入生成的是产品结构下的「结构件」子类型（STRUCTURAL）；
+                // 第一个参数是能力宿主根类型 PART，第二个才是落库的软类型码，别把父类型当软类型传。
                 SoftTypeInstanceResult created =
-                        softTypeInstanceService.createForHost("PART", "PART", partBody);
+                        softTypeInstanceService.createForHost("PART", "STRUCTURAL", partBody);
                 if (created == null || created.getOid() == null || created.getOid().isEmpty()) {
                     throw new IllegalStateException("创建 Part 未返回 oid: " + engDocOid);
                 }
@@ -915,7 +917,7 @@ public class CadCheckinController {
                                               String containerOid,
                                               String containerType) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("typeDefinitionCode", "PART");
+        body.put("typeDefinitionCode", "STRUCTURAL");
         if (containerOid != null && !containerOid.isEmpty()) {
             body.put("containerOid", containerOid);
         }

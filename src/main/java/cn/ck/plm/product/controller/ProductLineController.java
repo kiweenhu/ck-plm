@@ -7,11 +7,13 @@
 
 package cn.ck.plm.product.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.product.dto.TeamMemberVO;
 import cn.ck.plm.product.entity.ProductLine;
 import cn.ck.plm.product.entity.ProductModel;
 import cn.ck.plm.product.entity.Team;
+import cn.ck.plm.product.service.api.MethodologyInstanceService;
 import cn.ck.plm.product.service.api.ProductLineService;
 import cn.ck.plm.product.service.api.ProductModelService;
 import cn.ck.plm.product.service.impl.ProductTeamRoleResolver;
@@ -43,12 +45,14 @@ public class ProductLineController {
 
     private final ProductLineService productLineService;
     private final ProductModelService productModelService;
+    private final MethodologyInstanceService methodologyInstanceService;
     private final IbaDataSupport ibaDataSupport;
     private final IBADataService ibaDataService;
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
     private final ProductTeamVisibility productTeamVisibility;
     private final ProductTeamRoleResolver productTeamRoleResolver;
+    private final OperationActivityRecorder activityRecorder;
 
     private static final String IBA_ENTITY_TYPE = "PRODUCT_LINE";
     /** 型号的 IBA 宿主码（与 ProductModelServiceImpl.HOST 同值） */
@@ -61,19 +65,23 @@ public class ProductLineController {
     private static final BigDecimal TARGET_COST_MAX = new BigDecimal("1000000000000");
 
     public ProductLineController(ProductLineService productLineService, ProductModelService productModelService,
+                                  MethodologyInstanceService methodologyInstanceService,
                                   IbaDataSupport ibaDataSupport, IBADataService ibaDataService,
                                   ObjectMapper objectMapper,
                                   SoftTypeInstanceService softTypeInstanceService,
                                   ProductTeamVisibility productTeamVisibility,
-                                  ProductTeamRoleResolver productTeamRoleResolver) {
+                                  ProductTeamRoleResolver productTeamRoleResolver,
+                                  OperationActivityRecorder activityRecorder) {
         this.productLineService = productLineService;
         this.productModelService = productModelService;
+        this.methodologyInstanceService = methodologyInstanceService;
         this.ibaDataSupport = ibaDataSupport;
         this.ibaDataService = ibaDataService;
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
         this.productTeamVisibility = productTeamVisibility;
         this.productTeamRoleResolver = productTeamRoleResolver;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -87,7 +95,9 @@ public class ProductLineController {
             String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
             SoftTypeInstanceResult result = softTypeInstanceService.createForHost(
                     IBA_ENTITY_TYPE, typeCode != null ? typeCode : IBA_ENTITY_TYPE, body);
-            return ApiResponse.ok((ProductLine) result.getEntity());
+            ProductLine created = (ProductLine) result.getEntity();
+            recordProductOp("创建产品系列", typeCode != null ? typeCode : IBA_ENTITY_TYPE, created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         }
@@ -102,7 +112,10 @@ public class ProductLineController {
         try {
             // 更新编排已收敛到 ProductLineServiceImpl#updateInstance，与统一入口共用同一实现
             Object entity = softTypeInstanceService.updateForHost(IBA_ENTITY_TYPE, oid, body);
-            return ApiResponse.ok((ProductLine) entity);
+            ProductLine updated = (ProductLine) entity;
+            String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
+            recordProductOp("更新产品系列", typeCode != null ? typeCode : IBA_ENTITY_TYPE, updated, null);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -167,7 +180,26 @@ public class ProductLineController {
         Map<String, Object> values = new HashMap<>();
         values.put(IBA_TARGET_COST, value);
         ibaDataService.mergeValues(host, oid, values);
+        recordProductOp("设置目标成本", host, detailForLog(host, oid), oid);
         return ApiResponse.ok(targetCostPayload(host, oid));
+    }
+
+    /** 记录一次产品系列 / 产品型号操作日志 */
+    private void recordProductOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String fallbackType = IBA_ENTITY_TYPE_MODEL.equals(typeCode) ? "产品型号" : "产品系列";
+        String effectiveType = typeCode != null ? typeCode : IBA_ENTITY_TYPE;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, fallbackType),
+                "/product");
+    }
+
+    private Object detailForLog(String host, String oid) {
+        try {
+            return softTypeInstanceService.getForHost(host, oid, null);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** oid 落在哪张表：系列优先（两者的 oid 不会重合），都不是则 null */
@@ -241,9 +273,17 @@ public class ProductLineController {
                 return ApiResponse.fail(400, "目标上市日期格式应为 yyyy-MM-dd");
             }
         }
+        if (value != null) {
+            try {
+                methodologyInstanceService.validateDeadlinesWithinTargetLaunch(oid, LocalDate.parse(value));
+            } catch (IllegalArgumentException e) {
+                return ApiResponse.fail(400, e.getMessage());
+            }
+        }
         Map<String, Object> values = new HashMap<>();
         values.put(IBA_TARGET_LAUNCH_DATE, value);
         ibaDataService.mergeValues(host, oid, values);
+        recordProductOp("设置目标上市日期", host, detailForLog(host, oid), oid);
         return ApiResponse.ok(launchDatePayload(host, oid));
     }
 
@@ -260,7 +300,12 @@ public class ProductLineController {
         if (!productTeamRoleResolver.canManageUnder(oid)) {
             return ApiResponse.fail(403, "仅产品经理可删除产品系列");
         }
-        return ApiResponse.ok(productLineService.delete(oid));
+        Object detail = detailForLog(IBA_ENTITY_TYPE, oid);
+        Boolean deleted = productLineService.delete(oid);
+        if (Boolean.TRUE.equals(deleted)) {
+            recordProductOp("删除产品系列", IBA_ENTITY_TYPE, detail, oid);
+        }
+        return ApiResponse.ok(deleted);
     }
 
     /** 查询回收站（逻辑删除的产品系列）—— 仅管理员可见（口径同前端：回收站只对租户管理员开放） */
@@ -278,7 +323,11 @@ public class ProductLineController {
         if (!productTeamVisibility.isAdmin()) {
             return ApiResponse.fail(403, "回收站仅租户管理员可操作");
         }
-        return ApiResponse.ok(productLineService.restore(oid));
+        Boolean restored = productLineService.restore(oid);
+        if (Boolean.TRUE.equals(restored)) {
+            recordProductOp("恢复产品系列", IBA_ENTITY_TYPE, detailForLog(IBA_ENTITY_TYPE, oid), oid);
+        }
+        return ApiResponse.ok(restored);
     }
 
     /**
@@ -383,6 +432,7 @@ public class ProductLineController {
         }
         try {
             productLineService.addTeamMember(oid, body.get("userId"), body.get("roleName"));
+            recordProductOp("添加产品系列团队成员", IBA_ENTITY_TYPE, detailForLog(IBA_ENTITY_TYPE, oid), oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
@@ -398,6 +448,7 @@ public class ProductLineController {
         }
         try {
             productLineService.removeTeamMember(oid, userId);
+            recordProductOp("移除产品系列团队成员", IBA_ENTITY_TYPE, detailForLog(IBA_ENTITY_TYPE, oid), oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());

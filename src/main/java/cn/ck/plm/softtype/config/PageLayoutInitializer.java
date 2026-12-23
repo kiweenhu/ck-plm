@@ -438,12 +438,6 @@ public class PageLayoutInitializer implements CommandLineRunner {
                         "\"sortable\": false" +
                     "}," +
                     "{" +
-                        "\"fieldName\": \"createdAt\"," +
-                        "\"label\": \"创建时间\"," +
-                        "\"width\": 170," +
-                        "\"sortable\": false" +
-                    "}," +
-                    "{" +
                         "\"fieldName\": \"action\"," +
                         "\"label\": \"操作\"," +
                         "\"width\": 150," +

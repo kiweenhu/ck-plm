@@ -179,7 +179,7 @@ const toolGroups = [
     items: [
       { name: 'Altium Designer', category: '原理图 / PCBA', extensions: '.SchDoc / .PcbDoc', supported: false },
       { name: 'KiCad', category: '原理图 / PCBA', extensions: '.sch / .kicad_pcb', supported: false },
-      { name: 'Cadence Allegro', category: 'PCBA', extensions: '.brd', supported: false },
+      { name: 'Cadence Allegro', category: 'PCBA', extensions: '.brd', supported: true, version: 'Cadence Allegro 17.2 ~ 17.4' },
       { name: 'OrCAD', category: '原理图', extensions: '.dsn', supported: true, version: 'OrCAD Capture 17.x' },
       { name: 'PADS', category: 'PCBA', extensions: '.sch / .pcb', supported: false },
     ],

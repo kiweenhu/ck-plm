@@ -24,7 +24,9 @@ import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.document.service.EngDocPartLinkService;
 import cn.ck.plm.document.service.api.EngineeringDocumentService;
 import cn.ck.plm.ecad.entity.EcadSchematic;
+import cn.ck.plm.ecad.entity.PcbVisualization;
 import cn.ck.plm.ecad.mapper.EcadSchematicMapper;
+import cn.ck.plm.ecad.mapper.PcbVisualizationMapper;
 import cn.ck.plm.softtype.entity.TypeDefinition;
 import cn.ck.plm.base.entity.LifecycleStatus;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
@@ -90,6 +92,8 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
     private final PdfThumbnailService pdfThumbnailService;
     /** 原理图镜像：PDF 导出的 oid 记在原理图上，不在工程数据迭代里 */
     private final EcadSchematicMapper ecadSchematicMapper;
+    /** PCB 布局图：PDF 导出件记在 ck_pcb_visualization，作为 BRD 缩略图源文件 */
+    private final PcbVisualizationMapper pcbVisualizationMapper;
 
     public EngineeringDocumentServiceImpl(EngineeringDocumentMapper engDocumentMapper,
                                           EngineeringDocumentIterationMapper iterationMapper,
@@ -105,7 +109,8 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
                                           ObjectMapper objectMapper,
                                           EngDocPartLinkService engDocPartLinkService,
                                           PdfThumbnailService pdfThumbnailService,
-                                          EcadSchematicMapper ecadSchematicMapper) {
+                                          EcadSchematicMapper ecadSchematicMapper,
+                                          PcbVisualizationMapper pcbVisualizationMapper) {
         this.engDocumentMapper = engDocumentMapper;
         this.iterationMapper = iterationMapper;
         this.numberService = numberService;
@@ -121,6 +126,7 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         this.engDocPartLinkService = engDocPartLinkService;
         this.pdfThumbnailService = pdfThumbnailService;
         this.ecadSchematicMapper = ecadSchematicMapper;
+        this.pcbVisualizationMapper = pcbVisualizationMapper;
     }
 
     // ==================== 能力宿主策略（SoftTypeInstanceCapability）====================
@@ -181,6 +187,14 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
         }
         Map<String, Object> result = objectMapper.convertValue(doc,
                 new TypeReference<Map<String, Object>>() {});
+        // 类型显示名：实体只有 typeDefinitionCode，没有 name。弹窗/列表用它展示真实软类型
+        // （如 THREE_D → 三维数据），缺了会被前端兜底成「工程数据」。
+        if (doc.getTypeDefinitionCode() != null) {
+            TypeDefinition typeDef = typeDefinitionService.findByCode(doc.getTypeDefinitionCode());
+            if (typeDef != null) {
+                result.put("typeDefinitionName", typeDef.getName());
+            }
+        }
         // 指定 iterationOid 时返回该迭代，否则返回最新迭代
         String iterationOid = ibaDataSupport.getString(params, "iterationOid");
         EngineeringDocumentIteration iteration = iterationOid != null
@@ -713,6 +727,11 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
                     vo.setEcadSchematicOid(schematic.getOid());
                 }
             }
+            // PCB 布局图：缩略图取检入时 pdf_out 导出的 PDF（可多页，PdfThumbnailService 取首页渲染）
+            PcbVisualization pcbVisualization = null;
+            if ("PCB_LAYOUT".equalsIgnoreCase(doc.getTypeDefinitionCode())) {
+                pcbVisualization = pcbVisualizationMapper.selectLatestByEngDocument(doc.getOid());
+            }
             if (latestIter != null) {
                 vo.setIterationOid(latestIter.getOid());
                 vo.setRevision(latestIter.getRevision());
@@ -725,11 +744,14 @@ public class EngineeringDocumentServiceImpl implements EngineeringDocumentServic
                         ? latestIter.getCheckedOutAt().toString() : null);
                 vo.setLatest(latestIter.isLatest());
                 vo.setCkfileOid(latestIter.getCkfileOid());
-                // 列表缩略图：优先用原理图的 PDF 导出件，其它类型退回主文件；
+                // 列表缩略图：优先用原理图/PCB 布局图的 PDF 导出件，其它类型退回主文件；
                 // PDF 由后端取首页渲染成 PNG 并缓存
                 String thumbSource = latestIter.getCkfileOid();
                 if (schematic != null && schematic.getThumbnailCkfileOid() != null) {
                     thumbSource = schematic.getThumbnailCkfileOid();
+                }
+                if (pcbVisualization != null && pcbVisualization.getPdfCkfileOid() != null) {
+                    thumbSource = pcbVisualization.getPdfCkfileOid();
                 }
                 if (thumbSource != null) {
                     vo.setThumbnailCkfileOid(pdfThumbnailService.ensureThumbnail(thumbSource));

@@ -63,6 +63,7 @@
       :row-expandable="rowExpandable"
       :expanded-row-keys="expandedRowKeys"
       :row-selection="rowSelection"
+      :row-class-name="rowClassName"
       @expand="handleExpand"
       :children-column-name="childrenColumnName"
       :default-expand-all-rows="!!childrenColumnName"
@@ -133,6 +134,8 @@ const props = defineProps({
    */
   expandedRowKeys: { type: Array, default: null },
   rowSelection: { type: Object, default: null },
+  /** 行样式类名（透传 a-table row-class-name）：如超期行标红 */
+  rowClassName: { type: [String, Function], default: undefined },
   /** 树形数据子节点字段名（如 'children'），设置后启用树形表格 */
   childrenColumnName: { type: String, default: undefined },
 })

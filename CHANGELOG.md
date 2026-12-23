@@ -1,5 +1,76 @@
 # 更新日志
 
+## [v0.6.0] - 2026-12-22
+
+**电子设计闭环：PCB 布局图进版本库** —— 原理图、PCBA、PCB 布局图三件套打通；同时补齐业务操作日志、方法论实例截止日期、检出体验与指标口径等改进。
+
+### PCB 布局图接入版本库（新增）
+
+- **`PcbCheckinServiceImpl`**：`.brd` 检入一步到位（`POST /api/checkout/pcb-checkin`，multipart：`brd` 必填，`ipc` / `pdf` 可选）
+  - 首次检入直接创建 `PCB_LAYOUT` 工程数据与初始迭代 `A.1`：绑定 `.brd`、登记 IPC-2581 / PDF 预览、可选建立 PCBA 关联（`linkType = PCB_LAYOUT`），不再走「先建空对象 → 再检出」两步，不产生无文件的占位版本
+  - 已检出修改后再检入：复用当前检出工作副本并解锁，不额外派生迭代
+  - 单事务：任一步失败整体回滚，磁盘文件同步清理
+- **`ck_pcb_visualization`**（新增表）：与 `ck_cad_visualization` / `ck_drawing_visualization` 同构（`eng_document_oid` + `iteration_oid`）；一次迭代一份、重复上传覆盖（`uk_pcbvis_iteration`）；产物（IPC-2581 XML / PDF）作为独立 `ck_file` 落 `FileCategory.CAD`
+  - 不复用 `ck_ecad_visualization`：后者绑定原理图（`schematic_oid` + 多页 HTML 子表），PCB 布局图是 `ENG_DOCUMENT` 子类型、产物为单个 IPC-2581 XML
+  - 接口：`POST /api/pcb-visualizations/ipc2581`、`GET /api/pcb-visualizations/latest?engDocumentOid=`、`GET /api/pcb-visualizations/{oid}`
+
+### PCB 布局图在线浏览（新增）
+
+- 前端 `PcbViewerPage.vue`（路由 `/product/pcb-view/:engDocumentOid`，入口：PCBA 详情「PCBA 布局图」卡片）
+- `frontend/src/utils/ipc2581.js`：无 DOM 依赖的 IPC-2581 解析器，Canvas 渲染板框 / 铜层 / 钻孔 / 器件外框与焊盘 / 逻辑网络；支持 `Polyline` / `Line` / `Arc` / `Polygon` / `Contour` / `RectCenter` / `RectRound` / `Circle` / `Pad` / `Hole`；不认识图元计入 `skipped`
+- 仅 PDF 时回退「PDF 预览」；可下载 IPC-2581 XML 与 BRD PDF；附 `ipc2581.test.js` 单测
+
+### 业务操作日志（新增）
+
+- **`OperationActivityRecorder`**：统一写 `ck_user_activity` 的 `OPERATION` 记录（目标名「编码 名称」）
+- 15 个 controller 接入写入口：产品线 / 产品型号 / 阶段 / 文件夹、部件、文档、工程数据、ECAD 原理图、分类、功能架构、问题、软类型实例、变更请求 / 变更通告 / 变更任务
+- 覆盖创建 / 更新 / 重命名 / 移动 / 删除 / 状态流转；写入失败只告警，不影响业务
+
+### 检出列表体验（新增/改进）
+
+- **`CheckoutTypeNameResolver`**：「类型」列显示实际软类型，不再显示 Provider 根类型名
+- `CheckoutProvider.listedInMyCheckouts()`（默认 true）；`EcadSchematicCheckoutProvider` 返回 false —— 原理图检出不再与镜像锁定的工程数据重复成行
+- 原理图检出「编码」优先取工程数据编号
+
+### 软类型「状态 → 流程」支持继承
+
+- 本类型未配置时沿 `parent_oid` 向上找最近祖先（最多 8 层，防脏数据成环）；本类型自己配的优先
+
+### 阶段门 / 技术评审截止日期（新增）
+
+- `ck_gate` / `ck_review` 新增 `deadline DATE`；`PATCH /api/instances/gate|review/{oid}` 支持 `{"deadline":"yyyy-MM-dd"}` 设置、`{"deadline":null}` 清除
+- 设置后按本阶段交付件 `dueOffsetDays` 自动重算 `dueDate = deadline + dueOffsetDays`（未填偏移按 0 天，负数提前）；清除同步清空；按 `stageKey` 匹配同阶段交付件（技术评审老数据用 `review.gate` 回查阶段）
+- 不得晚于目标上市日期（IBA `TARGET_LAUNCH_DATE`）；设置目标上市日期（接口与编辑表单）时反向校验现存截止日期
+- 方法论实例面板：截止日期列可直接点选设置；超期条目（未完成 / 未裁剪且早于今天）整行浅红底 + 日期红字加粗 + 「已超期」标签
+- 裁剪权限按项目级团队角色：该系列 / 型号团队的「产品经理」（管理员豁免）
+
+### 改进
+
+- **设计审批流程**：`design-approval`「进入评审」状态 `WORKING → REVIEWING`（STANDARD 生命周期只有 DRAFT / REVIEWING / PUBLISHED，原值判非法迁移，流程卡在第一个服务节点）
+- **结构评审**：Part 与工程数据允许同批提交；结构件不再单独发起流程（统一入口「产品数模」→「启动结构评审」）；发起流程弹框分组折叠
+- **表单模板**：行业包表单 `builtin=true`（OOTB 口径）；渲染组件 OOTB 不可改；重装 / 启动补齐就地升级
+- **方法论实例与模板配置**：交付件责任人优先显示团队角色成员姓名（`ownerMemberNames` 传输字段）；责任人 / 必备参与者改为可搜索角色下拉；交付件阶段门候选跟随所选阶段；行业 / 方法论取自租户行业包且只读
+- **指标口径**：元器件类指标改按 BOM 全树递归统计（深度 ≤16、路径防环；子件迭代解析 `child_iteration_oid → resolved_iteration_oid → 最新迭代`）；复用件扩展为通用件 / 标准件或通过认证的元器件（AML `approved_status ∈ APPROVED / PREFERRED`）；REUSE_GAIN 覆盖所有顶层件并合并多顶层 BOM；`metrics.json` 说明同步
+- **PCBA 自动创建默认单位 `ea`**
+- **界面**：首页最近访问 / 操作各前 5 条，「我的检出」补列并支持 `activityType` 跳转；产品线看板数模按检出人筛选并计数、类型中文名、文件大小随文件名、结构件隐藏「发起流程」；工程文档结构树列对齐、搜索全展开；任务上下文实体默认两行折叠；附件上传支持 `ownerOid`；部件详情返回 `typeDefinitionName` 与实体 IBA
+- **版本展示**：`frontend/package.json` 修正为 `0.6.0`；界面版本号不再裁掉 `.0` 补位段
+- **修复**：
+  - 多租户编号撞号：`ck_eng_document`、`ck_ecad_schematic` 唯一索引补 `tenant_oid`
+  - 流程设计器画布：多选节点后「拉线中」卡住导致所有节点端口常显 —— 改为捕获阶段监听窗口 `mouseup`，并对指针取消 / 失焦兜底
+  - 文档结构链接接口补 PCB 轻量化入口与 PDF 首页缩略图
+
+### 数据库变更
+
+- 新增 `ck_pcb_visualization`（唯一索引 `uk_pcbvis_iteration`，普通索引 `idx_pcbvis_engdoc`）
+- `uk_eng_document_number` → `uk_eng_document_number_tenant (number, tenant_oid)`
+- `uk_ecad_schematic_number` → `uk_ecad_schematic_number_tenant (number, tenant_oid)`
+- `ck_gate` / `ck_review` 新增 `deadline DATE`（存量数据为 NULL）
+
+### 升级说明
+
+- `schema.sql` 幂等，应用启动自动执行，无破坏性变更
+- 已装租户：设计审批流程需在「流程设计」里保存并重新部署，「REVIEWING」修正才生效；行业包表单标记会在重装 / 启动补齐时升级
+
 ## [v0.5.0] - 2026-12-12
 
 **ECAD 原理图与平台对象体系打通** —— 原理图从「电子设计模块内部的对象」升级为平台可识别、可绑定交付件、可参与变更、可在线浏览的正式对象。

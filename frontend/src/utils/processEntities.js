@@ -8,7 +8,9 @@
  *   <li>把清单整理成后端要的形态（去重、字段改名）；清单<b>不分主次</b> ——
  *       它们是一起走审批的同行者，界面上不贴"主对象 / 关联"这类标签；</li>
  *   <li>候选对象只给<b>同类型</b>的：一次流程只针对一种类型，混进别的类型
- *       （如把 STRUCTURAL 零件塞进 ELECTRONIC 的流程），流程变量与审批意见都会对不上。</li>
+ *       （如把 STRUCTURAL 零件塞进 ELECTRONIC 的流程），流程变量与审批意见都会对不上。
+ *       唯一的例外是结构评审 —— 结构件与它的工程数据（三维数模 / 图纸…）本就该同批，
+ *       见 {@link processingTypeGroup}。</li>
  * </ol>
  */
 
@@ -25,6 +27,53 @@ function typeCodeOf(item) {
 /** 取类型显示名（没有就回落到编码） */
 function typeNameOf(item) {
   return item?.typeDefinitionName || item?.typeName || typeCodeOf(item) || undefined
+}
+
+/** 结构件：结构专业零组件及其子类型（标准件 / 通用件） */
+const STRUCTURAL_TYPE_CODES = new Set(['STRUCTURAL', 'STD_PART', 'GEN_PART'])
+/** 工程数据：ENG_DOCUMENT 宿主及其实例化的子类型（数模 / 图纸 / 原理图 / 封装符号…） */
+const ENGINEERING_DATA_TYPE_CODES = new Set([
+  'ENG_DOCUMENT', 'THREE_D', 'TWO_D', 'DRAWING', 'SCHEMATIC',
+  'FOOTPRINT', 'SYMBOL', 'DATASHEET', 'PCB_LAYOUT',
+])
+/** 结构评审组的组名（只用于"是否同组"的比较，不出现在界面上） */
+const STRUCTURAL_REVIEW_GROUP = 'STRUCTURAL_REVIEW'
+
+/**
+ * 「同批类型组」：把能放进同一道审批的类型归一成一组，比较只比组名。
+ *
+ * <p>默认一类一组 —— 电子元器件只和电子元器件同批：类型不同，流程变量与审批意见都对不上。
+ *
+ * <p>唯一的例外是<b>结构评审</b>：要审的是零组件（Part），数模只是它的三维表达，
+ * 发起时本来就该把两者放进同一批（见 `ProductLineDashboard#openCadStartProcess`：
+ * 数模作起点、反查出的结构件与其它数模一起入批）。若仍按"类型逐字相同"去卡，
+ * 结构评审永远发不出去，只会得到「PART-… 是 结构件，与本批的 三维数模 不同」。
+ * 所以把 STRUCTURAL（含标准件 / 通用件）与 ENG_DOCUMENT 下的工程数据归为同一组。
+ *
+ * <p>放宽的只有"类型"这一道闸：生命周期状态仍必须一致（见 {@link sameProcessingBucket}）。
+ *
+ * @param {string} [typeCode] 类型编码（大小写、空白都容忍）
+ * @returns {string} 组名；类型未知时返回空串（调用方据此跳过比较，宁可不拦也别误拦）
+ */
+export function processingTypeGroup(typeCode) {
+  const code = String(typeCode ?? '').trim().toUpperCase()
+  if (!code) {
+    return ''
+  }
+  if (STRUCTURAL_TYPE_CODES.has(code) || ENGINEERING_DATA_TYPE_CODES.has(code)) {
+    return STRUCTURAL_REVIEW_GROUP
+  }
+  return code
+}
+
+/**
+ * 该类型是否属于结构评审组（结构件 / 工程数据）—— 界面据此说明"候选可以跨哪两类"。
+ *
+ * @param {string} [typeCode] 类型编码
+ * @returns {boolean}
+ */
+export function isStructuralReviewType(typeCode) {
+  return processingTypeGroup(typeCode) === STRUCTURAL_REVIEW_GROUP
 }
 
 /** 取生命周期状态 code：不同接口的字段名不一（statusCode / status / lifecycleStatus） */
@@ -113,12 +162,15 @@ export function startEntityPayload(list = []) {
 }
 
 /**
- * 可选为关联对象的候选项：**同类型 + 同生命周期状态**，且**尚未选中**。
+ * 可选为关联对象的候选项：**同类型（同组）+ 同生命周期状态**，且**尚未选中**。
  *
  * <p>为什么要卡状态：一批对象是<b>一起走同一道审批</b>的（审批意见、流程变量都按这一个
  * 上下文产出）。类型不同，流程变量与审批意见对不上；状态不同，则"这次审批在推进谁的状态"
  * 本身就是笔糊涂账 —— 草稿与已发布一起进同一道审批，出来该落在哪个状态上没人说得清。
  * 所以候选只列与<b>当前已选对象</b>同类型同状态的那些。
+ *
+ * <p>类型比的是 {@link processingTypeGroup} 的组名而不是编码本身：结构评审要审零组件，
+ * 数模只是它的三维表达，两者必须能互选（否则从数模进来就搜不到要审的结构件）。
  *
  * <p>候选来自全局搜索（按名称/编码模糊匹配），因此这里要筛三道：类型、状态、已选中。
  * 没有 oid 的结果直接丢。状态比较忽略大小写（后端 code 可能是 ISSUED / issued）。
@@ -132,9 +184,10 @@ export function startEntityPayload(list = []) {
 export function entityCandidates(results, { typeCode = undefined, statusCode = undefined, excludeOids = [] } = {}) {
   const exclude = new Set((excludeOids || []).filter(Boolean))
   const wantedStatus = normalizeStatus(statusCode)
+  const wantedGroup = processingTypeGroup(typeCode)
   return (results || [])
     .filter((item) => oidOf(item) && !exclude.has(oidOf(item)))
-    .filter((item) => !typeCode || typeCodeOf(item) === typeCode)
+    .filter((item) => !wantedGroup || processingTypeGroup(typeCodeOf(item)) === wantedGroup)
     .filter((item) => !wantedStatus || normalizeStatus(statusCodeOf(item)) === wantedStatus)
     .map((item) => ({
       oid: oidOf(item),
@@ -148,22 +201,23 @@ export function entityCandidates(results, { typeCode = undefined, statusCode = u
 }
 
 /**
- * 被"状态不同"挡掉的同类型对象 —— 只用于给用户一句解释。
+ * 被"状态不同"挡掉的同类型同组对象 —— 只用于给用户一句解释。
  *
- * <p>搜到 8 条却只列出 2 条，用户会以为搜索坏了。这里把"同类型但状态不同"的挑出来，
+ * <p>搜到 8 条却只列出 2 条，用户会以为搜索坏了。这里把"类型同组但状态不同"的挑出来，
  * 让界面能说清「另有 N 条同类型对象因状态不是『草稿』而不参与本批」。
  *
  * @param {Array<object|null>|null|undefined} results 全局搜索结果
  * @param {{typeCode?: string, statusCode?: string, excludeOids?: string[]}} [scope]
- * @returns {Array<{oid?: string}>} 被状态挡下的同类型对象（调用方只用来数个数 / 报名字）
+ * @returns {Array<{oid?: string}>} 被状态挡下的同组对象（调用方只用来数个数 / 报名字）
  */
 export function entityCandidateRejects(results, { typeCode = undefined, statusCode = undefined, excludeOids = [] } = {}) {
   const exclude = new Set((excludeOids || []).filter(Boolean))
   const wantedStatus = normalizeStatus(statusCode)
+  const wantedGroup = processingTypeGroup(typeCode)
   return (results || []).filter((item) => {
     const oid = oidOf(item)
     if (!oid || exclude.has(oid)) return false
-    if (typeCode && typeCodeOf(item) !== typeCode) return false
+    if (wantedGroup && processingTypeGroup(typeCodeOf(item)) !== wantedGroup) return false
     if (!wantedStatus) return false
     return normalizeStatus(statusCodeOf(item)) !== wantedStatus
   })
@@ -175,11 +229,15 @@ function normalizeStatus(value) {
 }
 
 /**
- * 整批对象是否属于"同一桶"（同类型 + 同状态）。
+ * 整批对象是否属于"同一桶"（同类型组 + 同状态）。
  *
  * <p>提交前最后一道自检：候选列表已经做过过滤，但清单里可能混进过历史数据、
  * 或用户先加了 A 再改了别的对象的类型/状态。发出去之前必须拦下 ——
  * 后端的闸门是"逐对象是否已有实例在跑"，管不到这一层。
+ *
+ * <p>类型按 {@link processingTypeGroup} 的分组比，不是比编码本身：结构评审从数模进来、
+ * 反查出的结构件与数模同批，这是<b>正常用法</b>，不该被当成"混了别的类型"拦掉。
+ * 数组首条定口径（与 {@link entityCandidates} 一致），单条永远放行。
  */
 export function sameProcessingBucket(list = []) {
   const rows = (list || []).filter(Boolean)
@@ -187,13 +245,14 @@ export function sameProcessingBucket(list = []) {
     return { ok: true }
   }
   const head = rows[0]
-  const headType = typeCodeOf(head)
+  const headGroup = processingTypeGroup(typeCodeOf(head))
   for (const row of rows.slice(1)) {
-    if (headType && typeCodeOf(row) && typeCodeOf(row) !== headType) {
+    const rowGroup = processingTypeGroup(typeCodeOf(row))
+    if (headGroup && rowGroup && rowGroup !== headGroup) {
       return {
         ok: false,
         reason: `只能把同类型对象放进同一道审批：「${row.code || row.name || '该对象'}」是 `
-          + `${typeNameOf(row) || '其它类型'}，与本批的 ${typeNameOf(head) || headType} 不同`,
+          + `${typeNameOf(row) || '其它类型'}，与本批的 ${typeNameOf(head) || typeCodeOf(head) || '类型'} 不同`,
       }
     }
     // 状态比较走 sameStatus（code 对 code、名对名）：只认一种口径会整段失效或被误拦

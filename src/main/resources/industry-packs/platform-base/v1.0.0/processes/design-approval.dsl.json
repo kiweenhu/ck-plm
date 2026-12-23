@@ -3,7 +3,7 @@
   "name": "设计审批流程",
   "displayName": "结构件设计 / 工程数据审批流程",
   "category": "设计管理",
-  "description": "结构件设计与工程数据的通用审批流程：发起人指定本次参与人 → 对象进入「工作中」→ 领导审批 → 设计会签（全票通过）→ 通过置「已发布」，驳回置「草稿」。适用对象是绑 STANDARD 生命周期的受控对象 —— 结构件 STRUCTURAL（宿主 PART）与工程数据 ENG_DOCUMENT（宿主 ENG_DOCUMENT），两者的状态码一致（DRAFT / WORKING / PUBLISHED），故同一份流程可同时服务设计与工程数据。状态迁移严格落在 STANDARD 模板既有的 DRAFT → WORKING → PUBLISHED 与 WORKING → DRAFT 之内，不自造 APPROVING：模板里没有的状态即使写进节点也会被生命周期服务判为非法迁移。",
+  "description": "结构件设计与工程数据的通用审批流程：发起人指定本次参与人 → 对象进入「评审中」→ 领导审批 → 设计会签（全票通过）→ 通过置「已发布」，驳回置「草稿」。适用对象是绑 STANDARD 生命周期的受控对象 —— 结构件 STRUCTURAL（宿主 PART）与工程数据 ENG_DOCUMENT（宿主 ENG_DOCUMENT），两者的状态码一致（DRAFT / REVIEWING / PUBLISHED），故同一份流程可同时服务设计与工程数据。状态迁移严格落在 STANDARD 模板既有的 DRAFT → REVIEWING → PUBLISHED 与 REVIEWING → DRAFT 之内，不自造 WORKING / APPROVING：模板里没有的状态即使写进节点也会被生命周期服务判为非法迁移。",
   "enabled": true,
   "dsl": {
     "dslVersion": "1.0",
@@ -12,7 +12,7 @@
       "name": "设计审批流程",
       "displayName": "结构件设计 / 工程数据审批流程",
       "category": "设计管理",
-      "description": "结构件设计与工程数据审批：设置参与者 → 进入工作中 → 领导审批 → 设计会签 → 通过发布 / 驳回退回草稿。",
+      "description": "结构件设计与工程数据审批：设置参与者 → 进入评审：评审中 → 领导审批 → 设计会签 → 通过发布 / 驳回退回草稿。",
       "notifications": {
         "channel": "CK_PLM"
       }
@@ -40,12 +40,12 @@
       },
       {
         "id": "service_working",
-        "name": "进入审批：工作中",
-        "description": "对象生命周期状态置为「工作中」（WORKING）：一进审批就离开草稿，审批人在对象上看到的是「工作中」而不是还停在草稿",
+        "name": "进入评审：评审中",
+        "description": "对象生命周期状态置为「评审中」（REVIEWING）：一进评审就离开草稿，审批人在对象上看到的是「评审中」而不是还停在草稿",
         "type": "SERVICE",
         "serviceRef": "object.setLifecycleState",
         "params": {
-          "state": "WORKING"
+          "state": "REVIEWING"
         }
       },
       {

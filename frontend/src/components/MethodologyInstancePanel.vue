@@ -31,6 +31,7 @@
       :show-column-toggle="true"
       scroll-x="max-content"
       row-key="oid"
+      :row-class-name="rowClassName"
       size="small"
       :empty-text="emptyText"
       :pagination="kind === 'metric' ? false : undefined"
@@ -61,6 +62,30 @@
           <a-tag v-if="record.stageKey" color="blue">{{ stageName(record.stageKey) }}</a-tag>
           <span v-else style="color:#bfbfbf">-</span>
         </template>
+        <template v-else-if="column.key === 'deadline'">
+          <!-- 产品经理可直接点截止日期列设置 / 修改；无权限或已裁剪时只读展示 -->
+          <a-tooltip v-if="canEditDeadline(record)" :title="`设置截止日期${record.deadline ? '（当前：' + record.deadline + '）' : ''}`">
+            <a-button
+              type="link"
+              size="small"
+              style="padding:0"
+              :class="{ 'mi-overdue-text': isDeadlineOverdue(record) }"
+              @click="openEdit(record)"
+            >
+              {{ record.deadline || '设置' }}
+            </a-button>
+          </a-tooltip>
+          <span v-else-if="record.deadline" :class="{ 'mi-overdue-text': isDeadlineOverdue(record) }">{{ record.deadline }}</span>
+          <span v-else style="color:#bfbfbf">-</span>
+          <a-tag v-if="isDeadlineOverdue(record)" color="red" size="small" class="mi-overdue-tag">已超期</a-tag>
+        </template>
+        <template v-else-if="column.key === 'dueDate'">
+          <template v-if="record.dueDate">
+            <span :class="{ 'mi-overdue-text': isDeadlineOverdue(record) }">{{ record.dueDate }}</span>
+            <a-tag v-if="isDeadlineOverdue(record)" color="red" size="small" class="mi-overdue-tag">已超期</a-tag>
+          </template>
+          <span v-else style="color:#bfbfbf">-</span>
+        </template>
         <template v-else-if="column.key === 'mandatory'">
           <a-tag :color="record.mandatory ? 'red' : 'default'" size="small">{{ record.mandatory ? '强制' : '可选' }}</a-tag>
         </template>
@@ -79,12 +104,14 @@
           </a-tooltip>
         </template>
         <!--
-          责任人：库里存的是角色 code（SYSTEM_ENGINEER），显示用后端补的 roleName（系统工程师）；
-          悬停再给 code —— 核对配置时要能对上角色定义里的那一行。
+          责任人：库里存的是角色 code（SYSTEM_ENGINEER）；团队里给该角色配置了成员时显示成员姓名，
+          没有配置成员时退回显示角色名（悬停给出角色名 / 角色码 / 成员，便于核对配置）。
         -->
         <template v-else-if="column.key === 'ownerRole'">
           <a-tooltip v-if="record.ownerRole" :title="roleLabel(record)">
-            <a-tag size="small" color="purple">{{ record.ownerRoleName || record.ownerRole }}</a-tag>
+            <a-tag size="small" color="purple" class="mi-owner-tag">
+              {{ record.ownerMemberNames || record.ownerRoleName || record.ownerRole }}
+            </a-tag>
           </a-tooltip>
           <span v-else style="color:#bfbfbf">-</span>
         </template>
@@ -289,14 +316,16 @@
         </template>
         <template v-else-if="column.key === 'readiness'">
           <a-tag v-if="record.readiness" size="small" :color="record.readiness === 'A' ? 'green' : (record.readiness === 'B' ? 'blue' : 'orange')">{{ record.readiness }} 级</a-tag>
-          <span v-else style="color:#bfbfbf">未评估</span>
+          <a-tooltip v-else :title="metricReason(record)">
+            <span style="color:#bfbfbf; cursor:help">未评估</span>
+          </a-tooltip>
         </template>
         <template v-else-if="column.key === 'value'">
           <!-- 有数：值 + 单位，明细（几位小数、几行缺成本…）进悬停；没数：说清楚缺什么，不堆在列里 -->
           <a-tooltip v-if="record.value != null" :title="record.valueText">
             <span class="mi-metric-value">{{ metricText(record) }}</span>
           </a-tooltip>
-          <a-tooltip v-else :title="record.valueText || '该指标尚无取数依据'">
+          <a-tooltip v-else :title="metricReason(record)">
             <div class="mi-metric-empty">
               <span class="mi-not-evaluated">暂未评估</span>
               <span v-if="record.valueText" class="mi-metric-why">{{ record.valueText }}</span>
@@ -375,9 +404,12 @@
                 <StopOutlined v-else />
               </a-button>
             </a-tooltip>
-            <!-- 编辑（交付件）：责任人 + 强制项。已被裁剪（本项目不适用）的行不显示 ——
-                 不适用的项先恢复适用再谈编辑，编辑一个"不存在于本项目"的项只会造成困惑 -->
-            <a-tooltip v-if="tailorOn && kind === 'deliverable' && !record.disabled" title="编辑：责任人 / 强制项">
+            <!-- 编辑：交付件 = 责任人 + 强制项；阶段门 / 技术评审 = 设置截止日期。
+                 已被裁剪（本项目不适用）的行不显示 —— 不适用的项先恢复适用再谈编辑 -->
+            <a-tooltip
+              v-if="tailorOn && (kind === 'deliverable' || kind === 'gate' || kind === 'review') && !record.disabled"
+              :title="(kind === 'gate' || kind === 'review') ? '设置截止日期（自动计算本阶段交付件截止日期）' : '编辑：责任人 / 强制项'"
+            >
               <a-button type="link" size="small" @click="openEdit(record)">
                 <EditOutlined />
               </a-button>
@@ -390,12 +422,14 @@
     </DataTable>
 
     <!--
-      编辑弹窗（交付件专用）：责任人 + 强制项。
+      编辑弹窗：交付件 = 责任人 + 强制项；阶段门 / 技术评审 = 截止日期。
       提交只 emit tailor 事件，由宿主统一写库并刷新 —— "谁写库"只有一个出口。
     -->
     <a-modal
       v-model:visible="editVisible"
-      :title="`编辑「${editRecord?.name || editRecord?.code || ''}」`"
+      :title="(kind === 'gate' || kind === 'review')
+        ? `设置「${editRecord?.name || editRecord?.code || ''}」截止日期`
+        : `编辑「${editRecord?.name || editRecord?.code || ''}」`"
       ok-text="保存"
       cancel-text="取消"
       width="480px"
@@ -403,23 +437,40 @@
       @ok="submitEdit"
     >
       <a-form layout="vertical">
-        <a-form-item label="责任人">
-          <a-select
-            v-model:value="editForm.ownerRole"
-            :options="roleOptions"
-            :loading="roleLoading"
-            show-search
-            option-filter-prop="label"
-            placeholder="选择角色 —— 决定谁负责关联 / 提交本交付件的产出物"
-            allow-clear
-          />
-        </a-form-item>
-        <a-form-item label="强制项">
-          <a-radio-group v-model:value="editForm.mandatory">
-            <a-radio :value="true">强制（本项目必须完成）</a-radio>
-            <a-radio :value="false">可选</a-radio>
-          </a-radio-group>
-        </a-form-item>
+        <template v-if="kind === 'gate' || kind === 'review'">
+          <a-form-item label="截止日期">
+            <a-date-picker
+              v-model:value="editForm.deadline"
+              value-format="YYYY-MM-DD"
+              placeholder="选择截止日期"
+              allow-clear
+              :disabled-date="disabledDeadlineDate"
+              style="width: 100%"
+            />
+            <div class="mi-small" style="margin-top: 4px">
+              设置后自动计算本阶段交付件的截止日期（= 截止日期 + 交付件工期偏移）；清除则同步清空<template v-if="targetLaunchDate">；不能晚于目标上市日期 {{ targetLaunchDate }}</template>
+            </div>
+          </a-form-item>
+        </template>
+        <template v-else>
+          <a-form-item label="责任人">
+            <a-select
+              v-model:value="editForm.ownerRole"
+              :options="roleOptions"
+              :loading="roleLoading"
+              show-search
+              option-filter-prop="label"
+              placeholder="选择角色 —— 决定谁负责关联 / 提交本交付件的产出物"
+              allow-clear
+            />
+          </a-form-item>
+          <a-form-item label="强制项">
+            <a-radio-group v-model:value="editForm.mandatory">
+              <a-radio :value="true">强制（本项目必须完成）</a-radio>
+              <a-radio :value="false">可选</a-radio>
+            </a-radio-group>
+          </a-form-item>
+        </template>
       </a-form>
     </a-modal>
   </div>
@@ -515,7 +566,9 @@ const props = defineProps({
    */
   mismatchFallback: { type: Boolean, default: true },
   /** 自定义空态文案（关掉 fallback 时用，如"本阶段没有决策评审内容"） */
-  emptyHint: { type: String, default: '' }
+  emptyHint: { type: String, default: '' },
+  /** 当前系列 / 型号的目标上市日期（yyyy-MM-dd，空 = 未设定）：阶段门 / 技术评审截止日期不得超过它 */
+  targetLaunchDate: { type: String, default: '' }
 })
 
 const emit = defineEmits(['open-artifacts', 'start-process', 'tailor', 'open-process'])
@@ -565,12 +618,19 @@ const tailorOn = computed(() => canTailor.value && TAILORABLE_KINDS.includes(pro
  * 交付件的「产出物」关联按钮能不能点：产品经理 / 管理员，
  * 或我的团队角色 = 该交付件的**责任人**（谁负责谁关联）；后端同样校验。
  */
-/** 责任人展示文案：有角色名就是「系统工程师（SYSTEM_ENGINEER）」，取不到名就退回角色码 */
+/** 责任人展示文案：角色名 / 角色码，配置了团队角色成员时补上成员姓名；取不到名退回角色码 */
 function roleLabel(record) {
   const name = (record?.ownerRoleName || '').trim()
   const code = (record?.ownerRole || '').trim()
-  if (!code) return name
-  return name && name !== code ? `${name}（${code}）` : code
+  const members = (record?.ownerMemberNames || '').trim()
+  let base = ''
+  if (code) {
+    base = name && name !== code ? `${name}（${code}）` : code
+  } else {
+    base = name
+  }
+  if (members) return base ? `${base} · 成员：${members}` : `成员：${members}`
+  return base
 }
 
 function canLink(record) {
@@ -698,22 +758,67 @@ async function loadProgress(record) {
   }
 }
 
-// ==================== 编辑弹窗（责任人 + 强制项） ====================
+// ==================== 编辑弹窗（交付件：责任人 + 强制项；阶段门 / 技术评审：截止日期） ====================
 
 const editVisible = ref(false)
 const editRecord = ref(null)
-const editForm = ref({ ownerRole: undefined, mandatory: true })
+const editForm = ref({ ownerRole: undefined, mandatory: true, deadline: null })
 const roleOptions = ref([])
 const roleLoading = ref(false)
 
-/** 打开编辑：拉一次租户角色清单（组件内缓存；失败不阻断，选择器给空） */
+/** 产品经理（或有裁剪权者）可设置阶段门 / 技术评审的截止日期；已裁剪的项先恢复再设 */
+function canEditDeadline(record) {
+  return !!(tailorOn.value
+    && (props.kind === 'gate' || props.kind === 'review')
+    && record && !record.disabled)
+}
+
+/** 本地日期 yyyy-MM-dd（截止日期只到天，不用 UTC 比较，避免跨时区误判） */
+function todayYmd() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** 已完成 / 已不适用的条目不再标记超期 */
+function isDeadlineDone(record) {
+  if (!record) return false
+  const status = String(record.status || '').toUpperCase()
+  if (props.kind === 'deliverable') return status === 'DONE' || status === 'NA'
+  if (props.kind === 'gate') {
+    return !!record.decision || ['DONE', 'PASSED', 'REJECTED'].includes(status)
+  }
+  if (props.kind === 'review') return status === 'DONE' || status === 'NA'
+  return false
+}
+
+/** 截止日期是否已超期：未完成、未裁剪，且日期早于今天 */
+function isDeadlineOverdue(record) {
+  if (!record || record.disabled || isDeadlineDone(record)) return false
+  const raw = props.kind === 'deliverable' ? record.dueDate : record.deadline
+  if (!raw) return false
+  return String(raw).slice(0, 10) < todayYmd()
+}
+
+function rowClassName(record) {
+  return isDeadlineOverdue(record) ? 'mi-row-overdue' : ''
+}
+
+/** 已设定目标上市日期时，日期选择器禁用晚于该日期的日子 */
+function disabledDeadlineDate(current) {
+  if (!props.targetLaunchDate || !current) return false
+  return current.format('YYYY-MM-DD') > props.targetLaunchDate
+}
+
+/** 打开编辑：阶段门 / 技术评审只编辑截止日期；交付件拉一次租户角色清单（组件内缓存；失败不阻断，选择器给空） */
 async function openEdit(record) {
   editRecord.value = record
   editForm.value = {
     ownerRole: record?.ownerRole || undefined,
     mandatory: record?.mandatory !== false,
+    deadline: record?.deadline || null,
   }
   editVisible.value = true
+  if (props.kind === 'gate' || props.kind === 'review') return
   if (!roleOptions.value.length) {
     roleLoading.value = true
     try {
@@ -737,12 +842,25 @@ function submitEdit() {
   const record = editRecord.value
   if (!record) return
   const patch = {}
-  const nextRole = (editForm.value.ownerRole || '').trim()
-  if (nextRole && nextRole !== (record.ownerRole || '')) {
-    patch.ownerRole = nextRole
-  }
-  if (editForm.value.mandatory !== (record.mandatory !== false)) {
-    patch.mandatory = editForm.value.mandatory
+  if (props.kind === 'gate' || props.kind === 'review') {
+    const nextDeadline = (editForm.value.deadline || '').trim()
+    const prevDeadline = (record.deadline || '').trim()
+    if (nextDeadline !== prevDeadline) {
+      if (nextDeadline && props.targetLaunchDate && nextDeadline > props.targetLaunchDate) {
+        message.warning(`截止日期不能晚于目标上市日期 ${props.targetLaunchDate}`)
+        return
+      }
+      // 清空时显式传 null：后端据此区分"没给 deadline"与"清除 deadline"
+      patch.deadline = nextDeadline || null
+    }
+  } else {
+    const nextRole = (editForm.value.ownerRole || '').trim()
+    if (nextRole && nextRole !== (record.ownerRole || '')) {
+      patch.ownerRole = nextRole
+    }
+    if (editForm.value.mandatory !== (record.mandatory !== false)) {
+      patch.mandatory = editForm.value.mandatory
+    }
   }
   if (!Object.keys(patch).length) {
     message.info('没有改动')
@@ -801,24 +919,27 @@ const actionCol = { title: '操作', key: 'action', width: 170 }
 
 const COLUMNS = {
   deliverable: [
-    { title: '编码', dataIndex: 'code', key: 'code', width: 170 },
+    // 2026-12-22 用户要求：交付件列表不展示「编码」列
     { title: '名称', dataIndex: 'name', key: 'name', width: 200 },
     stageCol,
-    { title: '专业', dataIndex: 'discipline', key: 'discipline', width: 100 },
+    // 2026-12-22 用户要求：交付件列表不展示「专业」列
     { title: '强制', key: 'mandatory', width: 80 },
-    { title: '责任人', key: 'ownerRole', width: 130 },
+    { title: '责任人', key: 'ownerRole', width: 150 },
     { title: '阶段门', dataIndex: 'gate', key: 'gate', width: 90 },
     { title: '完成条件', key: 'completionRule', width: 260 },
     { title: '产出物', key: 'artifacts', width: 110 },
+    // 截止日期 = 由阶段门 / 技术评审的截止日期 + 工期偏移自动计算的计划完成日（due_date）
+    { title: '截止日期', key: 'dueDate', width: 150 },
     // 2026-10-11 用户要求：不再展示「工期偏移」（列删掉；字段仍在库里，只是不在面板露出）
     statusCol,
     actionCol
   ],
   gate: [
-    { title: '编码', dataIndex: 'code', key: 'code', width: 130 },
+    // 2026-12-22 用户要求：阶段门列表不展示「编码」列
     { title: '名称', dataIndex: 'name', key: 'name', width: 240 },
     stageCol,
-    { title: '类型', dataIndex: 'type', key: 'type', width: 110 },
+    // 2026-12-22 用户要求：阶段门列表默认不展示「类型」列
+    { title: '截止日期', key: 'deadline', width: 150 },
     // 自动检查（2026-10-15 接上）：ISSUE_OPEN（未闭环问题）+ DELIVERABLE_RATE（本阶段交付件完成率）
     { title: '自动检查', key: 'issueCheck', width: 100 },
     // 「决策选项」（可分发的 Go / Hold / Terminate 候选）不在这张表里展示（2026-10-29 用户口径）：
@@ -829,17 +950,18 @@ const COLUMNS = {
     actionCol
   ],
   review: [
-    { title: '编码', dataIndex: 'code', key: 'code', width: 150 },
+    // 2026-12-22 用户要求：技术评审列表不展示「编码」列
     { title: '名称', dataIndex: 'name', key: 'name', width: 240 },
     { title: '服务于门', dataIndex: 'gate', key: 'gate', width: 100 },
-    { title: '类型', dataIndex: 'type', key: 'type', width: 130 },
+    // 2026-12-22 用户要求：技术评审列表默认不展示「类型」列
+    { title: '截止日期', key: 'deadline', width: 150 },
     { title: '检查项', key: 'checkItems', width: 90 },
     statusCol,
     { title: '结论', key: 'verdict', width: 100 },
     actionCol
   ],
   rule: [
-    { title: '编码', dataIndex: 'code', key: 'code', width: 120 },
+    // 2026-12-22 用户要求：检查规则列表不展示「编码」列
     { title: '名称', dataIndex: 'name', key: 'name', width: 220 },
     stageCol,
     { title: '触发', dataIndex: 'triggerType', key: 'triggerType', width: 100 },
@@ -853,9 +975,8 @@ const COLUMNS = {
     { title: '编码', dataIndex: 'code', key: 'code', width: 170 },
     { title: '名称', dataIndex: 'name', key: 'name', width: 190 },
     { title: '分层', dataIndex: 'layer', key: 'layer', width: 130 },
-    { title: '层级', dataIndex: 'level', key: 'level', width: 90 },
     { title: '取数依据', key: 'source', width: 280 },
-    { title: '就绪度', key: 'readiness', width: 100 },
+    { title: '数据就绪度', key: 'readiness', width: 100 },
     { title: '数值', key: 'value', width: 190 }
   ],
   dashboard: [
@@ -1074,6 +1195,16 @@ function stageName(code) {
  * 成本类不补单位 —— 币种应由业务决定（BOM 行的 unit_cost 本身不带币种），
  * 界面上写死「元」等于替客户做了个财务假设。
  */
+/** 指标暂未评估的原因：优先用后端算出的缺数说明，没有则按指标给出兜底口径 */
+function metricReason(record) {
+  const text = (record?.valueText || '').trim()
+  if (text) return text
+  if (record?.code === 'QUALITY_LOSS_COST') {
+    return '暂未接入质量损失数据（返修 / 退货 / 客诉金额），不编造数值'
+  }
+  return '暂无取数依据：平台尚未接入该指标的数据来源'
+}
+
 function metricText(record) {
   const code = record.code || ''
   const num = Number(record.value)
@@ -1143,6 +1274,12 @@ function shortTime(t) {
 .mi-hint { color: #fa8c16; }
 .mi-ellipsis { display: inline-block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .mi-small { font-size: 12px; color: #8c8c8c; }
+.mi-owner-tag { max-width: 135px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* 已超期：整行浅红底 + 截止日期红字加粗 + 「已超期」标签 */
+:deep(.mi-row-overdue > td) { background-color: #fff1f0 !important; }
+:deep(.mi-row-overdue:hover > td) { background-color: #ffe7e6 !important; }
+.mi-overdue-text { color: #cf1322 !important; font-weight: 600; }
+.mi-overdue-tag { margin-left: 4px; }
 .mi-not-evaluated { color: #bfbfbf; font-style: italic; }
 /* 指标数值：有值时等宽数字；没值时下面挂一行"缺什么"的小字（悬停看全） */
 .mi-metric-value { color: #262626; font-variant-numeric: tabular-nums; }

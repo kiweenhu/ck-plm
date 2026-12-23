@@ -143,7 +143,9 @@ public class PcbaAssemblySync {
         pcba.setFolderOid(schematic.getFolderOid());
         pcba.setTenantOid(TenantContext.get());
         pcba.setCreator(user);
-        partService.create(pcba, null, null, null, "ECAD");
+        // 自动生成的 PCBA 默认单位取 ea（个/件）：与 BOM 行默认单位、产品级根部件一致，
+        // 否则物料清单的「单位」列会是空白（PartServiceImpl.create 会把 unit 原样写进迭代）。
+        partService.create(pcba, null, null, "ea", "ECAD");
         log.info("原理图检入自动创建 PCBA: schematic={}, pcba={}, number={}",
                 schematic.getNumber(), pcba.getOid(), pcba.getNumber());
         return pcba;

@@ -117,9 +117,6 @@
             </div>
             <span v-else class="ps-cell-text">-</span>
           </template>
-          <template v-else-if="column.key === 'createdAt'">
-            {{ formatTime(record.createdAt) }}
-          </template>
           <template v-else-if="column.key === 'team'">
             <a-badge v-if="record.nodeType === 'PRODUCT_MODEL'" :count="modelMemberCounts[record.oid] || 0" :overflow-count="99">
               <a-button size="small" @click="openModelTeamDrawer(record)">
@@ -871,7 +868,6 @@ const DEFAULT_LIST_COLUMNS = [
   { title: '目标成本', key: 'targetCost', width: 140 },
   { title: '', key: 'thumbnail', width: 100 },
   { title: '团队', key: 'team', width: 90 },
-  { title: '创建时间', key: 'createdAt', width: 170 },
   { title: '操作', key: 'action', width: 150 },
 ]
 
@@ -1804,11 +1800,6 @@ function getStat(oid, field) {
   return s ? (s[field] || 0) : 0
 }
 
-function formatTime(str) {
-  if (!str) return '-'
-  return str.replace('T', ' ').substring(0, 19)
-}
-
 /** 目标成本显示：未设定就写未设定，不拿 0 顶替（0 是个合法的目标，缺数不是） */
 function formatCost(value) {
   if (value == null || value === '') return '未设定'
@@ -1908,9 +1899,11 @@ async function loadListLayout() {
         try { layout = JSON.parse(layout) } catch { return }
       }
       const layoutCols = layout?.table?.columns
-      if (layoutCols && layoutCols.length > 0) {
+      // 创建时间不展示（产品侧要求）：历史 PageLayout 配置里仍可能带 createdAt，统一过滤
+      const visibleCols = (layoutCols || []).filter(col => col.fieldName !== 'createdAt')
+      if (visibleCols.length > 0) {
         // 将 layout 列格式映射为 DataTable 列格式
-        columns.value = layoutCols.map(col => ({
+        columns.value = visibleCols.map(col => ({
           title: col.label || col.fieldName,
           dataIndex: col.fieldName,
           key: col.fieldName,

@@ -8,6 +8,7 @@
 package cn.ck.plm.document.controller;
 
 import cn.ck.plm.cad.mapper.CadVisualizationMapper;
+import cn.ck.plm.base.service.PdfThumbnailService;
 import cn.ck.plm.document.dto.EngDocPartLinkVO;
 import cn.ck.plm.document.entity.EngDocPartLink;
 import cn.ck.plm.document.entity.EngineeringDocument;
@@ -16,7 +17,9 @@ import cn.ck.plm.document.mapper.EngineeringDocumentIterationMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.document.service.EngDocPartLinkService;
 import cn.ck.plm.ecad.entity.EcadSchematic;
+import cn.ck.plm.ecad.entity.PcbVisualization;
 import cn.ck.plm.ecad.mapper.EcadSchematicMapper;
+import cn.ck.plm.ecad.mapper.PcbVisualizationMapper;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.part.entity.Part;
 import cn.ck.plm.part.entity.PartIteration;
@@ -70,6 +73,8 @@ public class EngDocPartLinkController {
     private final EngineeringDocumentIterationMapper engIterationMapper;
     private final CadVisualizationMapper cadVisualizationMapper;
     private final EcadSchematicMapper ecadSchematicMapper;
+    private final PcbVisualizationMapper pcbVisualizationMapper;
+    private final PdfThumbnailService pdfThumbnailService;
 
     public EngDocPartLinkController(EngDocPartLinkService linkService,
                                     PartIterationMapper partIterationMapper,
@@ -77,7 +82,9 @@ public class EngDocPartLinkController {
                                     EngineeringDocumentMapper engDocumentMapper,
                                     EngineeringDocumentIterationMapper engIterationMapper,
                                     CadVisualizationMapper cadVisualizationMapper,
-                                    EcadSchematicMapper ecadSchematicMapper) {
+                                    EcadSchematicMapper ecadSchematicMapper,
+                                    PcbVisualizationMapper pcbVisualizationMapper,
+                                    PdfThumbnailService pdfThumbnailService) {
         this.linkService = linkService;
         this.partIterationMapper = partIterationMapper;
         this.partMapper = partMapper;
@@ -85,6 +92,8 @@ public class EngDocPartLinkController {
         this.engIterationMapper = engIterationMapper;
         this.cadVisualizationMapper = cadVisualizationMapper;
         this.ecadSchematicMapper = ecadSchematicMapper;
+        this.pcbVisualizationMapper = pcbVisualizationMapper;
+        this.pdfThumbnailService = pdfThumbnailService;
     }
 
     // ==================== 查询 ====================
@@ -251,6 +260,16 @@ public class EngDocPartLinkController {
                 if (schematic != null) {
                     vo.setEcadSchematicOid(schematic.getOid());
                 }
+                // PCB 布局图的 PCBA 卡片据此展示 IPC-2581 轻量化入口，缩略图取 PDF 首页
+                PcbVisualization pcbVis =
+                        pcbVisualizationMapper.selectLatestByEngDocument(document.getOid());
+                if (pcbVis != null) {
+                    vo.setPcbVisualizationOid(pcbVis.getOid());
+                    if (pcbVis.getPdfCkfileOid() != null && !pcbVis.getPdfCkfileOid().isEmpty()) {
+                        vo.setThumbnailCkfileOid(
+                                pdfThumbnailService.ensureThumbnail(pcbVis.getPdfCkfileOid()));
+                    }
+                }
             }
         }
         // 跟随最新时把解析到的实际版本也回填，前端才能显示"当前指向哪一版"
@@ -262,7 +281,9 @@ public class EngDocPartLinkController {
             vo.setEngDocVersion(engIteration.getDisplayVersion());
             if (engIteration.getOid() != null) {
                 var vis = cadVisualizationMapper.selectLatestByIteration(engIteration.getOid());
-                if (vis != null && "SUCCESS".equals(vis.getStatus())) {
+                if (vis != null && "SUCCESS".equals(vis.getStatus())
+                        && vis.getThumbnailCkfileOid() != null
+                        && !vis.getThumbnailCkfileOid().isEmpty()) {
                     vo.setThumbnailCkfileOid(vis.getThumbnailCkfileOid());
                 }
             }

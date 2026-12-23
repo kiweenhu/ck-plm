@@ -37,7 +37,7 @@
         :search-fields="['code', 'name', 'description']"
         :enable-resize="true"
         :show-column-toggle="true"
-        :max-height="420"
+        stretch
         row-key="code"
         size="middle"
       >

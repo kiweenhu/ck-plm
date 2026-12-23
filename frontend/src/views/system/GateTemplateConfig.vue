@@ -212,7 +212,7 @@
           <a-textarea
             v-model:value="modal.form.autoChecks"
             :rows="4"
-            placeholder='[{"type":"DELIVERABLE_RATE","stage":"IPD_CONCEPT","minPercent":100,"severity":"BLOCK"}]'
+            :placeholder="autoChecksPlaceholder"
           />
           <div class="gt-form-hint">
             可用类型：DELIVERABLE_RATE（本阶段交付件完成率）/ RULE_VIOLATION（规则违规）/ ISSUE_OPEN（未关闭问题）/
@@ -223,11 +223,15 @@
 
         <a-row :gutter="12">
           <a-col :span="12">
-            <a-form-item label="必备参与者（JSON 数组，角色码）">
-              <a-textarea
+            <a-form-item label="必备参与者（角色，可多选）">
+              <a-select
                 v-model:value="modal.form.requiredParticipants"
-                :rows="2"
-                placeholder='["SYSTEM_ENGINEER","HARDWARE_ENGINEER","QUALITY_ENGINEER"]'
+                mode="multiple"
+                :options="participantOptions"
+                placeholder="选择参与角色（可搜索名称或编码）"
+                allow-clear
+                show-search
+                option-filter-prop="label"
               />
             </a-form-item>
           </a-col>
@@ -263,10 +267,11 @@
         <a-form-item label="行业 / 方法论">
           <a-select
             v-model:value="modal.form.industry"
-            :options="industryOptions"
-            placeholder="留空 = 通用（不限定方法论）"
-            allow-clear
+            :options="methodologyOptions"
+            :placeholder="tenantMethodology ? '租户导入的行业包方法论' : '未获取到租户行业包方法论'"
+            disabled
           />
+          <div class="gt-form-hint">取自本租户导入的行业包方法论，不可修改</div>
         </a-form-item>
         <a-form-item label="行业注解（这道门为什么这么设）">
           <a-textarea v-model:value="modal.form.industryNote" :rows="2" />
@@ -281,7 +286,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons-vue'
 import DataTable from '@/components/DataTable.vue'
@@ -292,7 +297,9 @@ import {
   updateGateTemplate,
   deleteGateTemplate,
   setGateTemplateDisabled,
-  listStageTemplates
+  listStageTemplates,
+  getRoles,
+  getOnboardingState
 } from '@/api'
 // 类型 / 决策选项的中文字典：与项目内的阶段门面板共用（用户两次反馈"显示的是 code"）
 import { GATE_TYPE_LABEL, GATE_DECISION_LABEL as DECISION_LABEL } from '@/utils/gateDefs'
@@ -333,7 +340,37 @@ const typeOptions = [
 function industryLabel(code) { return (INDUSTRY_OPTIONS.find(o => o.value === code) || {}).label || code || '通用' }
 function industryColor(code) { return INDUSTRY_COLOR[code] || 'default' }
 function industryDesc(code) { return (INDUSTRY_OPTIONS.find(o => o.value === code) || {}).desc || '' }
-const industryOptions = INDUSTRY_OPTIONS.map(({ value, label }) => ({ value, label }))
+// ========== 行业 / 方法论：取自本租户导入的行业包（devMethodCode），不可修改 ==========
+const tenantMethodology = ref('')
+
+async function loadMethodology() {
+  try {
+    const res = await getOnboardingState()
+    if (res.code === 200 && res.data) {
+      tenantMethodology.value = String(res.data.devMethodCode || '').trim()
+    }
+  } catch { /* 取不到则保持空并锁定，不允许手工填写 */ }
+}
+
+const methodologyOptions = computed(() =>
+  tenantMethodology.value
+    ? [{ value: tenantMethodology.value, label: tenantMethodology.value }]
+    : []
+)
+
+// ========== 角色：必备参与者下拉多选（可检索名称/编码） ==========
+const roleOptions = ref([])
+
+async function loadRoles() {
+  try {
+    const res = await getRoles()
+    const list = (res.code === 200 && Array.isArray(res.data)) ? res.data : []
+    roleOptions.value = list.map(r => ({
+      value: r.code,
+      label: r.name ? `${r.name}（${r.code}）` : String(r.code || '')
+    })).filter(o => o.value)
+  } catch { /* 角色读不到则参与者下拉为空，不阻断本页 */ }
+}
 
 // ========== 阶段：单一来源（研发阶段模板），不在前端硬编码 ==========
 const stageOptions = ref([])
@@ -441,7 +478,7 @@ function emptyForm() {
   return {
     code: '', name: '', stageKey: undefined, type: 'TECHNICAL_REVIEW', processKey: '',
     decisionOptions: '["GO","GO_WITH_CONDITION","RECYCLE"]', autoChecks: '',
-    requiredParticipants: '', recordFields: '', evidenceRequired: true,
+    requiredParticipants: [], recordFields: '', evidenceRequired: true,
     industry: undefined, enabled: true, sortOrder: 0, industryNote: '', description: ''
   }
 }
@@ -449,6 +486,7 @@ function emptyForm() {
 function openCreate() {
   modal.editingOid = null; modal.isEdit = false
   modal.form = emptyForm()
+  modal.form.industry = tenantMethodology.value || undefined
   modal.form.sortOrder = templates.value.length + 1
   modal.visible = true
 }
@@ -461,10 +499,10 @@ function openEdit(record) {
     processKey: record.processKey || '',
     decisionOptions: typeof record.decisionOptions === 'string' ? record.decisionOptions : JSON.stringify(record.decisionOptions || []),
     autoChecks: typeof record.autoChecks === 'string' ? record.autoChecks : JSON.stringify(record.autoChecks || []),
-    requiredParticipants: typeof record.requiredParticipants === 'string' ? record.requiredParticipants : JSON.stringify(record.requiredParticipants || []),
+    requiredParticipants: parseArray(record.requiredParticipants),
     recordFields: typeof record.recordFields === 'string' ? record.recordFields : JSON.stringify(record.recordFields || []),
     evidenceRequired: record.evidenceRequired !== false,
-    industry: record.industry || undefined,
+    industry: tenantMethodology.value || record.industry || undefined,
     enabled: !record.disabled,
     sortOrder: record.sortOrder ?? 0,
     industryNote: record.industryNote || '',
@@ -473,17 +511,65 @@ function openEdit(record) {
   modal.visible = true
 }
 
+/** 必备参与者下拉选项：角色清单 + 历史数据里已不存在于角色表的编码兜底 */
+const participantOptions = computed(() => {
+  const list = roleOptions.value
+  const selected = Array.isArray(modal.form.requiredParticipants) ? modal.form.requiredParticipants : []
+  const extra = selected
+    .filter(code => code && !list.some(o => o.value === code))
+    .map(code => ({ value: code, label: code }))
+  return [...list, ...extra]
+})
+
+/** 自动检查示例里的 stage 跟随当前所选研发阶段 */
+const autoChecksPlaceholder = computed(() => {
+  const stage = modal.form.stageKey || '当前阶段'
+  return `[{"type":"DELIVERABLE_RATE","stage":"${stage}","minPercent":100,"severity":"BLOCK"}]`
+})
+
+/** 把自动检查里带 stage 的项（如 DELIVERABLE_RATE）同步为门的所属研发阶段 */
+function syncAutoChecksStage(raw, stageKey) {
+  const text = (raw || '').trim()
+  if (!text || !stageKey) return raw
+  try {
+    const arr = JSON.parse(text)
+    if (!Array.isArray(arr)) return raw
+    let changed = false
+    const next = arr.map(item => {
+      if (item && typeof item === 'object'
+          && (item.type === 'DELIVERABLE_RATE' || Object.prototype.hasOwnProperty.call(item, 'stage'))
+          && item.stage !== stageKey) {
+        changed = true
+        return { ...item, stage: stageKey }
+      }
+      return item
+    })
+    return changed ? JSON.stringify(next) : raw
+  } catch { return raw }
+}
+
+// 方法论异步到达时，同步回当前打开的弹窗
+watch(tenantMethodology, (val) => {
+  if (val && modal.visible) modal.form.industry = val
+})
+
+// 切换所属研发阶段时，自动把自动检查里的 stage 同步到新阶段
+watch(() => modal.form.stageKey, (val) => {
+  if (!modal.visible || !val) return
+  const next = syncAutoChecksStage(modal.form.autoChecks, val)
+  if (next !== modal.form.autoChecks) modal.form.autoChecks = next
+})
+
 async function handleSave() {
   const { code, name, stageKey, type } = modal.form
   if (!code?.trim() && !modal.isEdit) { message.warning('编码不能为空'); return }
   if (!name?.trim()) { message.warning('名称不能为空'); return }
   if (!stageKey) { message.warning('请选择所属研发阶段'); return }
   if (!type) { message.warning('请选择门类型'); return }
-  // 四个 JSON 字段逐个校验（宁可拦下来，也不把坏 JSON 写进库）
+  // JSON 字段逐个校验（宁可拦下来，也不把坏 JSON 写进库）；必备参与者走角色多选，保存时序列化
   const jsonFields = [
     ['decisionOptions', '决策选项'],
     ['autoChecks', '自动检查'],
-    ['requiredParticipants', '必备参与者'],
     ['recordFields', '留痕字段']
   ]
   for (const [key, label] of jsonFields) {
@@ -491,6 +577,8 @@ async function handleSave() {
     if (!raw) continue
     try { JSON.parse(raw) } catch { message.warning(label + '不是合法 JSON，请检查'); return }
   }
+  // 自动检查里的 stage 强制与门的所属研发阶段一致
+  const normalizedAutoChecks = syncAutoChecksStage((modal.form.autoChecks || '').trim(), stageKey)
   modal.saving = true
   try {
     // 后端 UPDATE 是 patch 语义：字段缺席（null）= 本次不改；空串（""）= 显式清空
@@ -501,8 +589,10 @@ async function handleSave() {
       type,
       processKey: modal.form.processKey || '',
       decisionOptions: (modal.form.decisionOptions || '').trim(),
-      autoChecks: (modal.form.autoChecks || '').trim(),
-      requiredParticipants: (modal.form.requiredParticipants || '').trim(),
+      autoChecks: normalizedAutoChecks,
+      requiredParticipants: modal.form.requiredParticipants?.length
+        ? JSON.stringify(modal.form.requiredParticipants)
+        : '',
       recordFields: (modal.form.recordFields || '').trim(),
       evidenceRequired: !!modal.form.evidenceRequired,
       industry: modal.form.industry || '',
@@ -553,6 +643,8 @@ async function handleDelete(record) {
 
 onMounted(() => {
   loadStages()
+  loadRoles()
+  loadMethodology()
   loadTemplates()
 })
 </script>

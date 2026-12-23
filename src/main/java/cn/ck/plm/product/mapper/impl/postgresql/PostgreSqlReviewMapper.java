@@ -10,6 +10,7 @@ import cn.ck.plm.product.mapper.ReviewMapper;
 import org.apache.ibatis.annotations.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -19,13 +20,14 @@ import java.util.List;
 @ConditionalOnProperty(name = "plm.database.type", havingValue = "postgresql", matchIfMissing = true)
 public interface PostgreSqlReviewMapper extends ReviewMapper {
 
-    String COLS = "oid, owner_oid, owner_type, code, name, description, stage_key, gate, type, process_key, "
+    String COLS = "oid, owner_oid, owner_type, code, name, description, stage_key, deadline, gate, type, process_key, "
             + "check_items, output_types, verdict_options, industry_note, template_code, status, "
             + "verdict, verdict_note, reviewed_at, disabled, sort_order, creator, created_at, updater, updated_at";
 
     @Override
     @Insert("INSERT INTO ck_review (" + COLS + ") VALUES ("
-            + "#{oid}, #{ownerOid}, #{ownerType}, #{code}, #{name}, #{description}, #{stageKey}, #{gate}, #{type}, "
+            + "#{oid}, #{ownerOid}, #{ownerType}, #{code}, #{name}, #{description}, #{stageKey}, "
+            + "#{deadline,jdbcType=DATE}, #{gate}, #{type}, "
             + "#{processKey}, #{checkItems}, #{outputTypes}, #{verdictOptions}, #{industryNote}, "
             + "#{templateCode}, #{status}, #{verdict}, #{verdictNote}, #{reviewedAt}, #{disabled}, #{sortOrder}, "
             + "#{creator}, #{createdAt}, #{updater}, #{updatedAt})")
@@ -51,4 +53,8 @@ public interface PostgreSqlReviewMapper extends ReviewMapper {
     @Override
     @Update("UPDATE ck_review SET disabled = #{disabled}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
     int updateDisabled(@Param("oid") String oid, @Param("disabled") boolean disabled);
+
+    @Override
+    @Update("UPDATE ck_review SET deadline = #{deadline,jdbcType=DATE}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
+    int updateDeadline(@Param("oid") String oid, @Param("deadline") LocalDate deadline);
 }

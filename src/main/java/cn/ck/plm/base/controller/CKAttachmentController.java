@@ -60,9 +60,15 @@ public class CKAttachmentController {
         return TenantContext.get();
     }
 
-    /** 上传附件 */
+    /**
+     * 上传附件。
+     *
+     * <p>{@code ownerOid} 可选：插件（如 Allegro 检入时同步导出的 IPC-2581）上传后
+     * 直接挂到对应工程数据迭代/业务对象，避免产生无主附件。
+     */
     @PostMapping("/upload")
-    public ApiResponse<CKAttachment> upload(@RequestParam("file") MultipartFile file) {
+    public ApiResponse<CKAttachment> upload(@RequestParam("file") MultipartFile file,
+                                            @RequestParam(value = "ownerOid", required = false) String ownerOid) {
         if (file.isEmpty()) {
             return ApiResponse.fail(400, "文件不能为空");
         }
@@ -76,6 +82,9 @@ public class CKAttachmentController {
 
             CKAttachment att = new CKAttachment();
             att.setOid(UUID.randomUUID().toString());
+            if (ownerOid != null && !ownerOid.trim().isEmpty()) {
+                att.setOwnerOid(ownerOid.trim());
+            }
             att.setFileName(originalName);
             att.setFileSize(stored.getFileSize());
             att.setMimeType(file.getContentType());
@@ -83,7 +92,7 @@ public class CKAttachmentController {
             att.setTenantOid(tenantOid);
 
             attachmentService.create(att);
-            log.info("附件上传成功: {} -> {}", originalName, stored.getStoragePath());
+            log.info("附件上传成功: {} -> {} (ownerOid={})", originalName, stored.getStoragePath(), att.getOwnerOid());
             return ApiResponse.ok(att);
         } catch (IOException e) {
             return ApiResponse.fail(500, "文件保存失败: " + e.getMessage());

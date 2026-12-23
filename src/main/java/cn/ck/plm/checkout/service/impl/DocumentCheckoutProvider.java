@@ -36,14 +36,17 @@ public class DocumentCheckoutProvider implements CheckoutProvider {
     private final UserActivityMapper activityMapper;
     /** 状态 code → 显示名（见 LifecycleStatusService#displayName） */
     private final LifecycleStatusService lifecycleStatusService;
+    private final CheckoutTypeNameResolver typeNameResolver;
 
     public DocumentCheckoutProvider(DocumentMapper documentMapper, DocumentIterationMapper iterationMapper,
                                      UserActivityMapper activityMapper,
-                                     LifecycleStatusService lifecycleStatusService) {
+                                     LifecycleStatusService lifecycleStatusService,
+                                     CheckoutTypeNameResolver typeNameResolver) {
         this.documentMapper = documentMapper;
         this.iterationMapper = iterationMapper;
         this.activityMapper = activityMapper;
         this.lifecycleStatusService = lifecycleStatusService;
+        this.typeNameResolver = typeNameResolver;
     }
 
     @Override
@@ -68,7 +71,8 @@ public class DocumentCheckoutProvider implements CheckoutProvider {
             vo.setName(doc.getName());
             vo.setCode(doc.getNumber());
             vo.setEntityType("DOCUMENT");
-            vo.setEntityTypeName("文档");
+            vo.setEntityTypeName(typeNameResolver.resolve(
+                    doc.getTypeDefinitionCode(), doc.getTenantOid(), "文档"));
             vo.setDisplayVersion(iter.getRevision() + "." + iter.getIteration());
             vo.setCheckedOutBy(iter.getCheckedOutBy());
             vo.setCheckedOutComment(iter.getCheckedOutComment());

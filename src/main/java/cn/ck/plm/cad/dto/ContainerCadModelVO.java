@@ -33,6 +33,12 @@ public class ContainerCadModelVO {
     /** 工程数据名称 */
     private String engDocName;
 
+    /** 工程数据的真实软类型（如 THREE_D / SYMBOL），流程绑定的类型口径 */
+    private String typeDefinitionCode;
+
+    /** 真实软类型显示名（如 三维数模） */
+    private String typeDefinitionName;
+
     /** 归属容器类型：PRODUCT_LINE（系列）/ PRODUCT_MODEL（型号） */
     private String containerType;
 
@@ -137,6 +143,12 @@ public class ContainerCadModelVO {
 
     /** 转换记录最后更新时间 —— 轮询时可按它判断状态是否有推进 */
     private LocalDateTime statusUpdatedAt;
+
+    public String getTypeDefinitionCode() { return typeDefinitionCode; }
+    public void setTypeDefinitionCode(String typeDefinitionCode) { this.typeDefinitionCode = typeDefinitionCode; }
+
+    public String getTypeDefinitionName() { return typeDefinitionName; }
+    public void setTypeDefinitionName(String typeDefinitionName) { this.typeDefinitionName = typeDefinitionName; }
 
     public String getEngDocOid() { return engDocOid; }
     public void setEngDocOid(String engDocOid) { this.engDocOid = engDocOid; }

@@ -67,6 +67,13 @@ const routes = [
         component: () => import('@/views/product/SchematicViewerPage.vue'),
         meta: { title: '原理图浏览' }
       },
+      // PCB 布局图 IPC-2581 轻量化浏览：独立整页，入口在 PCBA 详情「PCBA 布局图」卡片。
+      {
+        path: 'product/pcb-view/:engDocumentOid',
+        name: 'PcbViewer',
+        component: () => import('@/views/product/PcbViewerPage.vue'),
+        meta: { title: 'PCB 布局图浏览' }
+      },
       // 数模转换：2026-10-26 起并入「业务配置 → 轻量化转换」的第一个页签。
       // 这里只保留重定向 —— 旧的菜单外链、书签、聊天里贴过的地址都还指向 /cad/center，
       // 直接删路由会让人撞到空白页；跳过去至少落在同一个队列上。

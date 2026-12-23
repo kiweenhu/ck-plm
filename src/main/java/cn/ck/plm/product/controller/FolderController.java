@@ -5,6 +5,7 @@
 
 package cn.ck.plm.product.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.product.entity.Folder;
 import cn.ck.plm.product.service.api.FolderService;
@@ -20,16 +21,20 @@ import java.util.List;
 public class FolderController {
 
     private final FolderService folderService;
+    private final OperationActivityRecorder activityRecorder;
 
-    public FolderController(FolderService folderService) {
+    public FolderController(FolderService folderService, OperationActivityRecorder activityRecorder) {
         this.folderService = folderService;
+        this.activityRecorder = activityRecorder;
     }
 
     /** 创建文件夹 */
     @PostMapping
     public ApiResponse<Folder> create(@RequestBody Folder folder) {
         try {
-            return ApiResponse.ok(folderService.create(folder));
+            Folder created = folderService.create(folder);
+            recordFolderOp("创建文件夹", created, folder.getOid());
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         }
@@ -40,7 +45,9 @@ public class FolderController {
     public ApiResponse<Folder> update(@PathVariable String oid, @RequestBody Folder folder) {
         try {
             folder.setOid(oid);
-            return ApiResponse.ok(folderService.update(folder));
+            Folder updated = folderService.update(folder);
+            recordFolderOp("更新文件夹", updated, oid);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         }
@@ -49,7 +56,16 @@ public class FolderController {
     /** 删除文件夹 */
     @DeleteMapping("/{oid}")
     public ApiResponse<Boolean> delete(@PathVariable String oid) {
-        return ApiResponse.ok(folderService.delete(oid));
+        Folder existing = folderService.findByOid(oid);
+        Boolean deleted = folderService.delete(oid);
+        if (Boolean.TRUE.equals(deleted)) {
+            recordFolderOp("删除文件夹", existing, oid);
+        }
+        return ApiResponse.ok(deleted);
+    }
+
+    private void recordFolderOp(String action, Folder folder, String fallbackOid) {
+        activityRecorder.record(action, activityRecorder.targetNameOf(folder, fallbackOid), "文件夹", "/product");
     }
 
     /** 查询文件夹详情 */

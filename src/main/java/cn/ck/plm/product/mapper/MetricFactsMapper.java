@@ -31,20 +31,27 @@ public interface MetricFactsMapper {
     List<Map<String, Object>> countIssueStatusByProduct(@Param("tenantOid") String tenantOid,
                                                         @Param("productOid") String productOid);
 
-    /** 容器下的器件总数（器件类指标的分母基数） */
-    int countPartsByContainer(@Param("containerOid") String containerOid);
+    /**
+     * 本系列 / 型号的 BOM 结构中使用到的全部器件 oid（2026-12-22 用户口径）：
+     * 从 {@code ck_part.container_oid = containerOid} 的顶层件出发，沿 BOM 链接递归收集所有子件（含多级子件）。
+     *
+     * <p>元器件类指标（准入率 / 优选率 / 替代料覆盖率 / 停产风险）都必须以这份清单为数据源，
+     * 而不是 {@code ck_part.container_oid = 容器} 的直属零件 —— 产品 BOM 里的电子元器件通常挂在
+     * PCBA / 总成下面，直属零件里根本查不到；反过来，容器里与 BOM 无关的孤立零件也不该混进指标。
+     */
+    List<String> selectBomPartOids(@Param("containerOid") String containerOid);
 
     /**
-     * 容器下器件填写的指定 IBA 值 —— 返回 {@code part_oid, attr_code, attr_value}，
+     * 给定器件集合里填写的指定 IBA 值 —— 返回 {@code part_oid, attr_code, attr_value}，
      * {@code attr_value} 已用 {@code #>> '{}'} 取成标量文本（库里是 JSONB）。
      *
      * <p>只返回"填过的"行：没填的器件不出现在结果里，调用方据此区分"未填"与"填了某个值"。
      */
-    List<Map<String, Object>> selectPartIbaValues(@Param("containerOid") String containerOid,
+    List<Map<String, Object>> selectPartIbaValues(@Param("partOids") List<String> partOids,
                                                   @Param("attrCodes") List<String> attrCodes);
 
-    /** 容器下有启用替代关系的器件数 —— {@code ALT_COVERAGE} 的分子 */
-    int countPartsWithAlternate(@Param("containerOid") String containerOid);
+    /** 给定器件集合里有启用替代关系的器件数 —— {@code ALT_COVERAGE} 的分子 */
+    int countPartsWithAlternate(@Param("partOids") List<String> partOids);
 
     /**
      * 容器的 BOM 根：{@code ck_part.container_oid = 容器} 且 {@code latest = TRUE}、
@@ -67,12 +74,12 @@ public interface MetricFactsMapper {
                             @Param("attrCode") String attrCode);
 
     /**
-     * 容器内<b>可认证件</b>数：{@code ELECTRONIC}（电子元器件）与 {@code PCBA}。
+     * 给定器件集合里的<b>可认证件</b>数：{@code ELECTRONIC}（电子元器件）与 {@code PCBA}。
      *
      * <p>结构件 / 电气件不做器件认证，放进分母只会把准入率永久拉低，
-     * 所以这里按软类型收口，而不是"容器里所有零件"。
+     * 所以这里按软类型收口，而不是"集合里所有零件"。
      */
-    int countCertifiableParts(@Param("containerOid") String containerOid);
+    int countCertifiableParts(@Param("partOids") List<String> partOids);
 
     /**
      * 可认证件里<b>至少有一条 AML 落在给定认证状态</b>的件数（同一器件的多条料号只算一件）。
@@ -80,7 +87,7 @@ public interface MetricFactsMapper {
      * <p>数据来自 {@code ck_part_aml.approved_status}（PREFERRED / APPROVED / DISALLOWED），
      * 即「器件 → 厂商料号」面板与元器件认证流程写的那张表 —— 不再依赖人工填 IBA。
      */
-    int countCertifiablePartsWithAmlStatus(@Param("containerOid") String containerOid,
+    int countCertifiablePartsWithAmlStatus(@Param("partOids") List<String> partOids,
                                            @Param("statuses") java.util.List<String> statuses);
 
     /**
@@ -93,11 +100,12 @@ public interface MetricFactsMapper {
                                  @Param("gateCode") String gateCode);
 
     /**
-     * 批量判定 BOM 子件是否为「复用件」（通用件 / 标准件）—— {@code REUSE_GAIN} 的取数依据。
+     * 批量判定 BOM 器件是否为「复用件」—— {@code REUSE_GAIN} 的取数依据。
      *
-     * <p>两种口径都算：升级后的类型 {@code GEN_PART / STD_PART}，以及历史数据里仍是
-     * {@code STRUCTURAL} 但已迁入 GEN_PART / STD_PART 资源子库的零件。返回行
-     * {@code partOid, reuse}。
+     * <p>两种口径都算：升级后的类型 {@code GEN_PART / STD_PART}，历史数据里仍是
+     * {@code STRUCTURAL} 但已迁入 GEN_PART / STD_PART 资源子库的零件；
+     * 以及<b>通过认证的元器件</b>（{@code ck_part_aml.approved_status ∈ {PREFERRED, APPROVED}}，
+     * 与 {@code QUALIFIED_RATE} 同一认证口径）。返回行 {@code partOid, reuse}。
      */
     List<Map<String, Object>> selectReuseFlags(@Param("tenantOid") String tenantOid,
                                                @Param("partOids") List<String> partOids);

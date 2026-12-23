@@ -165,10 +165,15 @@
               <a-select
                 v-model:value="modal.form.gate"
                 :options="gateOptions"
-                placeholder="须等于该阶段的门（如 TR3）"
+                :placeholder="modal.form.stageKey ? '选择所属研发阶段对应的阶段门' : '请先选择所属研发阶段'"
+                :disabled="!modal.form.stageKey"
                 allow-clear
                 show-search
+                option-filter-prop="label"
               />
+              <div v-if="modal.form.stageKey && !gateOptions.length" class="dl-form-hint">
+                该研发阶段尚未配置阶段门模板
+              </div>
             </a-form-item>
           </a-col>
         </a-row>
@@ -187,7 +192,14 @@
           </a-col>
           <a-col :span="12">
             <a-form-item label="责任人">
-              <a-input v-model:value="modal.form.ownerRole" placeholder="如 HARDWARE_ENGINEER（角色编码）" />
+              <a-select
+                v-model:value="modal.form.ownerRole"
+                :options="ownerRoleOptions"
+                placeholder="选择责任人角色（可搜索名称或编码）"
+                allow-clear
+                show-search
+                option-filter-prop="label"
+              />
             </a-form-item>
           </a-col>
         </a-row>
@@ -227,10 +239,11 @@
             <a-form-item label="行业 / 方法论">
               <a-select
                 v-model:value="modal.form.industry"
-                :options="industryOptions"
-                placeholder="留空 = 通用（不限定方法论）"
-                allow-clear
+                :options="methodologyOptions"
+                :placeholder="tenantMethodology ? '租户导入的行业包方法论' : '未获取到租户行业包方法论'"
+                disabled
               />
+              <div class="dl-form-hint">取自本租户导入的行业包方法论，不可修改</div>
             </a-form-item>
           </a-col>
           <a-col :span="12">
@@ -257,7 +270,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { PlusOutlined, SendOutlined } from '@ant-design/icons-vue'
 import DataTable from '@/components/DataTable.vue'
@@ -268,7 +281,10 @@ import {
   updateDeliverableTemplate,
   deleteDeliverableTemplate,
   setDeliverableTemplateDisabled,
-  listStageTemplates
+  listStageTemplates,
+  listGateTemplates,
+  getRoles,
+  getOnboardingState
 } from '@/api'
 
 const userStore = useUserStore()
@@ -313,6 +329,24 @@ function industryLabel(code) { return (INDUSTRY_OPTIONS.find(o => o.value === co
 function industryColor(code) { return INDUSTRY_COLOR[code] || 'default' }
 function industryDesc(code) { return (INDUSTRY_OPTIONS.find(o => o.value === code) || {}).desc || '' }
 const industryOptions = INDUSTRY_OPTIONS.map(({ value, label }) => ({ value, label }))
+
+// ========== 行业 / 方法论：取自本租户导入的行业包（引导选择的 devMethodCode），不可修改 ==========
+const tenantMethodology = ref('')
+
+async function loadMethodology() {
+  try {
+    const res = await getOnboardingState()
+    if (res.code === 200 && res.data) {
+      tenantMethodology.value = String(res.data.devMethodCode || '').trim()
+    }
+  } catch { /* 取不到则保持空并锁定，不允许手工填写 */ }
+}
+
+const methodologyOptions = computed(() =>
+  tenantMethodology.value
+    ? [{ value: tenantMethodology.value, label: tenantMethodology.value }]
+    : []
+)
 const disciplineOptions = DISCIPLINE_OPTIONS
 
 // ========== 阶段：单一来源（研发阶段模板），不在前端硬编码 ==========
@@ -324,10 +358,25 @@ function stageLabel(code) {
   return stageNameMap.value[code] || code
 }
 
+// ========== 阶段门：按所选研发阶段过滤（源自阶段门模板的 stageKey） ==========
+const gateTemplates = ref([])
+
+async function loadGates() {
+  try {
+    const res = await listGateTemplates()
+    gateTemplates.value = (res.code === 200 && Array.isArray(res.data)) ? res.data : []
+  } catch { /* 门模板读不到则阶段门无可选项，不阻断本页 */ }
+}
+
 const gateOptions = computed(() => {
-  // 阶段门候选来自已加载的阶段模板同名数据；没读到就退回 IPD 的常见门（TR1–TR6 + 决策门）
-  return ['TR1', 'TR2', 'TR3', 'TR4', 'TR5', 'TR6', 'Charter', 'PDCP', 'ADCP', 'LDCP']
-    .map(v => ({ value: v, label: v }))
+  const stageKey = modal.form.stageKey
+  if (!stageKey) return []
+  return gateTemplates.value
+    .filter(g => g && !g.disabled && g.stageKey === stageKey)
+    .map(g => ({
+      value: g.code,
+      label: g.name ? `${g.name}（${g.code}）` : g.code
+    }))
 })
 
 async function loadStages() {
@@ -339,6 +388,20 @@ async function loadStages() {
     for (const s of list) map[s.code] = s.name
     stageNameMap.value = map
   } catch { /* 阶段读不到不阻断本页：阶段列回落显示原码 */ }
+}
+
+// ========== 责任人角色：选项来自当前租户角色清单，支持按名称/编码检索 ==========
+const roleOptions = ref([])
+
+async function loadRoles() {
+  try {
+    const res = await getRoles()
+    const list = (res.code === 200 && Array.isArray(res.data)) ? res.data : []
+    roleOptions.value = list.map(r => ({
+      value: r.code,
+      label: r.name ? `${r.name}（${r.code}）` : String(r.code || '')
+    })).filter(o => o.value)
+  } catch { /* 角色读不到不阻断本页：责任人仍可留空 */ }
 }
 
 // ========== 统计 ==========
@@ -410,10 +473,43 @@ const modal = reactive({
   form: emptyForm()
 })
 
+/** 历史数据里的角色编码若已不在角色清单中，也补一个兜底选项，避免编辑时显示成空 */
+const ownerRoleOptions = computed(() => {
+  const list = roleOptions.value
+  const current = modal.form.ownerRole
+  if (current && !list.some(o => o.value === current)) {
+    return [...list, { value: current, label: current }]
+  }
+  return list
+})
+
+// 方法论异步到达时，同步回当前打开的弹窗
+watch(tenantMethodology, (val) => {
+  if (val && modal.visible) modal.form.industry = val
+})
+
+// 切换研发阶段后，旧阶段门若不属于新阶段则清空，避免保存出不匹配的数据
+watch(() => modal.form.stageKey, () => {
+  if (!modal.visible) return
+  const gate = modal.form.gate
+  if (gate && !gateOptions.value.some(o => o.value === gate)) {
+    modal.form.gate = undefined
+  }
+})
+
+// 门模板异步加载完成后，同样清理不匹配的旧门值
+watch(gateTemplates, () => {
+  if (!modal.visible) return
+  const gate = modal.form.gate
+  if (gate && gateOptions.value.length && !gateOptions.value.some(o => o.value === gate)) {
+    modal.form.gate = undefined
+  }
+})
+
 function emptyForm() {
   return {
     code: '', name: '', stageKey: undefined, gate: undefined, discipline: undefined,
-    ownerRole: '', mandatory: false, dueOffsetDays: null, sortOrder: 0,
+    ownerRole: undefined, mandatory: false, dueOffsetDays: null, sortOrder: 0,
     completionRule: '', industry: undefined, enabled: true,
     industryNote: '', description: ''
   }
@@ -422,6 +518,7 @@ function emptyForm() {
 function openCreate() {
   modal.editingOid = null; modal.isEdit = false
   modal.form = emptyForm()
+  modal.form.industry = tenantMethodology.value || undefined
   modal.form.sortOrder = templates.value.length + 1
   modal.visible = true
 }
@@ -432,14 +529,14 @@ function openEdit(record) {
     code: record.code, name: record.name || '',
     stageKey: record.stageKey, gate: record.gate || undefined,
     discipline: record.discipline || undefined,
-    ownerRole: record.ownerRole || '',
+    ownerRole: record.ownerRole || undefined,
     mandatory: !!record.mandatory,
     dueOffsetDays: record.dueOffsetDays ?? null,
     sortOrder: record.sortOrder ?? 0,
     completionRule: typeof record.completionRule === 'string'
       ? record.completionRule
       : (record.completionRule ? JSON.stringify(record.completionRule) : ''),
-    industry: record.industry || undefined,
+    industry: tenantMethodology.value || record.industry || undefined,
     enabled: !record.disabled,
     industryNote: record.industryNote || '',
     description: record.description || ''
@@ -452,6 +549,10 @@ async function handleSave() {
   if (!code?.trim() && !modal.isEdit) { message.warning('编码不能为空'); return }
   if (!name?.trim()) { message.warning('名称不能为空'); return }
   if (!stageKey) { message.warning('请选择所属研发阶段'); return }
+  if (modal.form.gate && !gateOptions.value.some(o => o.value === modal.form.gate)) {
+    message.warning('阶段门与所属研发阶段不匹配，请重新选择')
+    return
+  }
   const rule = (modal.form.completionRule || '').trim()
   if (rule) {
     try { JSON.parse(rule) } catch { message.warning('完成条件不是合法 JSON，请检查'); return }
@@ -519,6 +620,9 @@ async function handleDelete(record) {
 
 onMounted(() => {
   loadStages()
+  loadGates()
+  loadRoles()
+  loadMethodology()
   loadTemplates()
 })
 </script>

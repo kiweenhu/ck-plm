@@ -55,6 +55,13 @@ public class Deliverable extends WithoutVersionEntity implements TenantEntity {
      */
     private String ownerRoleName;
 
+    /**
+     * 本系列 / 型号团队中担任该责任人角色的成员显示名（多个用「、」连接）—— <b>传输字段，不落库</b>。
+     *
+     * <p>团队里配置了对应角色成员时，界面优先显示这些责任人姓名；未配置时为空，界面退回显示角色名。
+     */
+    private String ownerMemberNames;
+
     /** 产出物类型（DOCUMENT / PART…） */
     private String objectType;
 
@@ -121,6 +128,9 @@ public class Deliverable extends WithoutVersionEntity implements TenantEntity {
 
     public String getOwnerRoleName() { return ownerRoleName; }
     public void setOwnerRoleName(String ownerRoleName) { this.ownerRoleName = ownerRoleName; }
+
+    public String getOwnerMemberNames() { return ownerMemberNames; }
+    public void setOwnerMemberNames(String ownerMemberNames) { this.ownerMemberNames = ownerMemberNames; }
 
     public String getObjectType() { return objectType; }
     public void setObjectType(String objectType) { this.objectType = objectType; }

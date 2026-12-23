@@ -9,6 +9,7 @@ package cn.ck.plm.product.service.impl;
 
 import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.bom.dto.BomCostReportVO;
+import cn.ck.plm.bom.dto.BomMaterialVO;
 import cn.ck.plm.bom.dto.BomTreeNode;
 import cn.ck.plm.bom.mapper.BomLinksMapper;
 import cn.ck.plm.bom.service.api.BomLinksService;
@@ -51,7 +52,7 @@ import java.util.Set;
  *   <tr><td>EOL_RISK_COUNT</td><td>PART_LIFE_CYCLE∈{EOL,OBSOLETE} 的器件数</td></tr>
  *   <tr><td>COST_ACHIEVE</td><td>目标成本（IBA {@code TARGET_COST}）/ 实际成本（BOM 卷积）× 100，≥100% 为达成；任一侧缺 → 不算</td></tr>
  *   <tr><td>TIME_TO_MARKET_DEV</td><td>LDCP（上市决策评审）通过日 − 目标上市日期（IBA {@code TARGET_LAUNCH_DATE}），单位天，正数延期；任一侧缺 → 不算</td></tr>
- *   <tr><td>REUSE_GAIN</td><td>Σ(复用件在本产品 BOM 中的本层金额 × (覆盖型号数 − 1))；覆盖型号数走全历史 where-used，单位成本是"单次开发投入"的代理口径，不是财务核算</td></tr>
+ *   <tr><td>REUSE_GAIN</td><td>Σ(复用件在本产品 BOM 中的本层金额 × (覆盖型号数 − 1))；复用件 = 通用件 / 标准件或通过认证的元器件，覆盖型号数走全历史 where-used，单位成本是"单次开发投入"的代理口径，不是财务核算</td></tr>
  * </table>
  *
  * <h3>一项不碰</h3>
@@ -144,9 +145,18 @@ public class MetricEvaluator {
     private Facts collect(String ownerOid) {
         Facts f = new Facts();
 
-        f.parts = factsMapper.countPartsByContainer(ownerOid);
+        /*
+         * 元器件类指标的数据源（2026-12-22 用户口径）：本系列 / 型号的 BOM 结构中使用到的元器件 ——
+         * 从容器直属零件出发，沿 BOM 递归所有下级器件，而不是只看 ck_part.container_oid = 容器 的直属零件。
+         * 产品 BOM 里的电子元器件通常挂在 PCBA / 总成下面，只查直属零件会永远「未评估」。
+         */
+        List<String> bomPartOids = factsMapper.selectBomPartOids(ownerOid);
+        if (bomPartOids == null) {
+            bomPartOids = List.of();
+        }
+        f.parts = bomPartOids.size();
         if (f.parts > 0) {
-            List<Map<String, Object>> rows = factsMapper.selectPartIbaValues(ownerOid,
+            List<Map<String, Object>> rows = factsMapper.selectPartIbaValues(bomPartOids,
                     List.of(ATTR_LIFE_CYCLE));
             if (rows != null) {
                 for (Map<String, Object> row : rows) {
@@ -164,7 +174,7 @@ public class MetricEvaluator {
                     }
                 }
             }
-            f.altCovered = factsMapper.countPartsWithAlternate(ownerOid);
+            f.altCovered = factsMapper.countPartsWithAlternate(bomPartOids);
         }
 
         /*
@@ -177,10 +187,10 @@ public class MetricEvaluator {
          * 分母是"可认证件"（ELECTRONIC / PCBA）：结构件、电气件不做器件认证，
          * 放进分母只会把准入率永久拉低。
          */
-        f.certifiableParts = factsMapper.countCertifiableParts(ownerOid);
+        f.certifiableParts = f.parts > 0 ? factsMapper.countCertifiableParts(bomPartOids) : 0;
         if (f.certifiableParts > 0) {
-            f.qualifiedParts = factsMapper.countCertifiablePartsWithAmlStatus(ownerOid, AML_QUALIFIED);
-            f.preferredParts = factsMapper.countCertifiablePartsWithAmlStatus(ownerOid, AML_PREFERRED);
+            f.qualifiedParts = factsMapper.countCertifiablePartsWithAmlStatus(bomPartOids, AML_QUALIFIED);
+            f.preferredParts = factsMapper.countCertifiablePartsWithAmlStatus(bomPartOids, AML_PREFERRED);
         }
 
         String tenantOid = TenantContext.getOrNull();
@@ -191,9 +201,9 @@ public class MetricEvaluator {
                 f.bomLines = report.getTotalLines() == null ? 0 : report.getTotalLines();
                 f.missingCostLines = report.getMissingCostLines() == null ? 0 : report.getMissingCostLines();
                 f.totalCost = report.getTotalCost();
-                collectReuseFacts(f, report, tenantOid);
             }
         }
+        collectReuseFacts(f, ownerOid, bomPartOids, tenantOid);
 
         /*
          * COST_ACHIEVE 的两侧。
@@ -245,36 +255,52 @@ public class MetricEvaluator {
     /**
      * 复用收益事实：
      * <ol>
-     *   <li>BOM 卷积树里每个子件的本层金额（不含它自己的下级），按子件 oid 合并；</li>
-     *   <li>批量标记其中哪些是通用件 / 标准件（类型或资源库容器）；</li>
+     *   <li>从本系列/型号的完整 BOM 结构取每个子件（含多级子件）的本层金额（不含它自己的下级），
+     *       按子件 oid 合并 —— 覆盖所有顶层件，不只取单根 BOM；</li>
+     *   <li>批量标记其中哪些是复用件：通用件 / 标准件（类型或资源库容器），
+     *       或<b>通过认证的元器件</b>（AML {@code approved_status ∈ {PREFERRED, APPROVED}}）；</li>
      *   <li>对这些复用件查<b>全历史</b> where-used，拿到覆盖的不同型号数；只覆盖 1 个型号的不算复用。</li>
      * </ol>
      * 单位成本是唯一可得的"单次投入"代理（{@code ck_part} 没有成本字段），
      * 所以结果是<b>估算收益</b>，valueText 里必须把口径写出来，不能伪装成财务数字。
      */
-    private void collectReuseFacts(Facts f, BomCostReportVO report, String tenantOid) {
-        if (report.getLines() == null || report.getLines().isEmpty() || tenantOid == null) {
+    private void collectReuseFacts(Facts f, String ownerOid, List<String> bomPartOids, String tenantOid) {
+        if (bomPartOids == null || bomPartOids.isEmpty() || tenantOid == null) {
             return;
         }
-        List<BomTreeNode> nodes = new ArrayList<>();
-        flatten(report.getLines(), nodes);
-        Set<String> partOids = new LinkedHashSet<>();
         Map<String, Double> costByPart = new HashMap<>();
-        for (BomTreeNode node : nodes) {
-            String partOid = node.getChildPartOid();
-            if (partOid == null) {
-                continue;
-            }
-            partOids.add(partOid);
-            Double cost = node.getExtendedCost();
-            if (cost != null) {
-                costByPart.merge(partOid, cost, Double::sum);
+        List<BomMaterialVO> rows = bomLinksMapper.selectMaterialsByContainerOid(ownerOid);
+        if (rows != null) {
+            for (BomMaterialVO row : rows) {
+                if (row == null || row.getIterationOid() == null || row.getIterationOid().isEmpty()) {
+                    continue;
+                }
+                String parents = row.getParentNumbers() == null ? "" : row.getParentNumbers().trim();
+                if (!parents.isEmpty()) {
+                    continue;
+                }
+                BomCostReportVO report = bomLinksService.costReport(row.getIterationOid());
+                if (report == null || report.getLines() == null || report.getLines().isEmpty()) {
+                    continue;
+                }
+                List<BomTreeNode> nodes = new ArrayList<>();
+                flatten(report.getLines(), nodes);
+                for (BomTreeNode node : nodes) {
+                    if (node == null) {
+                        continue;
+                    }
+                    String partOid = node.getChildPartOid();
+                    if (partOid == null) {
+                        continue;
+                    }
+                    Double cost = node.getExtendedCost();
+                    if (cost != null) {
+                        costByPart.merge(partOid, cost, Double::sum);
+                    }
+                }
             }
         }
-        if (partOids.isEmpty()) {
-            return;
-        }
-        List<Map<String, Object>> flags = factsMapper.selectReuseFlags(tenantOid, new ArrayList<>(partOids));
+        List<Map<String, Object>> flags = factsMapper.selectReuseFlags(tenantOid, new ArrayList<>(bomPartOids));
         if (flags == null) {
             return;
         }
@@ -411,7 +437,7 @@ public class MetricEvaluator {
             }
             case "QUALIFIED_RATE" -> {
                 if (f.certifiableParts == 0) {
-                    write(m, null, "本容器无可认证器件（仅统计电子元器件 / PCBA）");
+                    write(m, null, "BOM 结构中无可认证器件（仅统计电子元器件 / PCBA）");
                 } else {
                     // 没有 AML 的器件就是"未准入"，记 0 照常出数 —— 这是业务事实，不是缺维护
                     write(m, pct(f.qualifiedParts * 100.0 / f.certifiableParts),
@@ -422,7 +448,7 @@ public class MetricEvaluator {
             }
             case "PREFERRED_RATE" -> {
                 if (f.certifiableParts == 0) {
-                    write(m, null, "本容器无可认证器件（仅统计电子元器件 / PCBA）");
+                    write(m, null, "BOM 结构中无可认证器件（仅统计电子元器件 / PCBA）");
                 } else {
                     write(m, pct(f.preferredParts * 100.0 / f.certifiableParts),
                             f.preferredParts + "/" + f.certifiableParts + " 有 PREFERRED 厂商料号");
@@ -431,7 +457,7 @@ public class MetricEvaluator {
             }
             case "ALT_COVERAGE" -> {
                 if (f.parts == 0) {
-                    write(m, null, "本容器无器件");
+                    write(m, null, "BOM 结构中无器件");
                 } else {
                     write(m, pct(f.altCovered * 100.0 / f.parts),
                             f.altCovered + "/" + f.parts + " 个器件有替代料");
@@ -440,12 +466,14 @@ public class MetricEvaluator {
             }
             case "EOL_RISK_COUNT" -> {
                 if (f.parts == 0) {
-                    write(m, null, "本容器无器件");
+                    write(m, null, "BOM 结构中无器件");
                 } else if (f.lifeFilled == 0) {
-                    write(m, null, "器件未填「生命周期」");
+                    write(m, null, "本系列/型号 BOM 结构中的 " + f.parts + " 个器件均未填「生命周期」");
                 } else {
-                    write(m, BigDecimal.valueOf(f.eolRisky),
-                            f.eolRisky + "/" + f.lifeFilled + " 个器件为 EOL/OBSOLETE");
+                    int unfilled = Math.max(0, f.parts - f.lifeFilled);
+                    String text = f.eolRisky + "/" + f.lifeFilled + " 个器件为 EOL/OBSOLETE"
+                            + (unfilled > 0 ? "（另有 " + unfilled + " 个器件未填生命周期）" : "");
+                    write(m, BigDecimal.valueOf(f.eolRisky), text);
                 }
                 return true;
             }
@@ -453,11 +481,11 @@ public class MetricEvaluator {
                 if (f.bomLines == 0) {
                     write(m, null, "无 BOM 结构（复用件从 BOM 卷积树里取）");
                 } else if (f.reuseCandidates == 0) {
-                    write(m, null, "本产品 BOM 中没有通用件 / 标准件");
+                    write(m, null, "BOM 中没有通用件 / 标准件或通过认证的元器件");
                 } else if (!f.reuseCostFilled) {
                     write(m, null, "复用件所在 BOM 行缺单位成本，无法估算（成本来自 BOM 行 unit_cost）");
                 } else if (f.reuseParts == 0) {
-                    write(m, null, "BOM 中的通用件 / 标准件目前只被 1 个型号引用，尚不构成跨型号复用");
+                    write(m, null, "BOM 中的复用件（通用件 / 标准件或通过认证的元器件）目前只被 1 个型号引用，尚不构成跨型号复用");
                 } else {
                     String text = f.reuseParts + " 个复用件、避免 " + f.reuseModelTimes
                             + " 次重复开发；复用件本层成本 "
@@ -553,7 +581,7 @@ public class MetricEvaluator {
         private BigDecimal targetCost;
         /** 容器当前卷积总成本（系列并入旗下型号）；没有可计价顶层件 = null */
         private Double actualCost;
-        /** REUSE_GAIN：BOM 中通用件 / 标准件的种类数（不管是否跨型号、是否有成本） */
+        /** REUSE_GAIN：BOM 中通用件 / 标准件或通过认证的元器件种类数（不管是否跨型号、是否有成本） */
         private int reuseCandidates;
         /** REUSE_GAIN：真正跨 ≥2 个型号且有成本的复用件数 */
         private int reuseParts;

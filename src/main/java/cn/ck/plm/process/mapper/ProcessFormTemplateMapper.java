@@ -8,6 +8,7 @@
 package cn.ck.plm.process.mapper;
 
 import cn.ck.plm.process.entity.ProcessFormTemplate;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -29,6 +30,9 @@ public interface ProcessFormTemplateMapper {
     int insert(ProcessFormTemplate template);
 
     int update(ProcessFormTemplate template);
+
+    /** 仅升级内置标记（供安装器把行业包旧数据补齐为 builtin=true，不覆盖用户其它字段） */
+    int updateBuiltin(@Param("oid") String oid, @Param("builtin") boolean builtin);
 
     int deleteByOid(String oid);
 

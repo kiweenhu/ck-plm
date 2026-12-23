@@ -31,6 +31,10 @@ public class CheckoutServiceImpl implements CheckoutService {
     public List<CheckoutVO> findMyCheckouts(String userOid) {
         List<CheckoutVO> all = new ArrayList<>();
         for (CheckoutProvider provider : providers) {
+            // 镜像型身份不单列（如 ECAD 原理图：检出状态已镜像到工程数据，由那一行代表）
+            if (!provider.listedInMyCheckouts()) {
+                continue;
+            }
             try {
                 all.addAll(provider.findCheckedOutByUser(userOid));
             } catch (Exception e) {

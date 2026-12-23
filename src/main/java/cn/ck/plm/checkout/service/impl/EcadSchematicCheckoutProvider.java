@@ -11,6 +11,8 @@ import cn.ck.plm.base.entity.UserActivity;
 import cn.ck.plm.base.mapper.UserActivityMapper;
 import cn.ck.plm.checkout.dto.CheckoutVO;
 import cn.ck.plm.checkout.service.api.CheckoutProvider;
+import cn.ck.plm.document.entity.EngineeringDocument;
+import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.ecad.entity.EcadSchematic;
 import cn.ck.plm.ecad.entity.EcadSchematicIteration;
 import cn.ck.plm.ecad.mapper.EcadSchematicIterationMapper;
@@ -41,15 +43,18 @@ public class EcadSchematicCheckoutProvider implements CheckoutProvider {
     private final EcadSchematicIterationMapper iterationMapper;
     private final EcadSchematicService schematicService;
     private final UserActivityMapper activityMapper;
+    private final EngineeringDocumentMapper engDocumentMapper;
 
     public EcadSchematicCheckoutProvider(EcadSchematicMapper schematicMapper,
                                          EcadSchematicIterationMapper iterationMapper,
                                          EcadSchematicService schematicService,
-                                         UserActivityMapper activityMapper) {
+                                         UserActivityMapper activityMapper,
+                                         EngineeringDocumentMapper engDocumentMapper) {
         this.schematicMapper = schematicMapper;
         this.iterationMapper = iterationMapper;
         this.schematicService = schematicService;
         this.activityMapper = activityMapper;
+        this.engDocumentMapper = engDocumentMapper;
     }
 
     @Override
@@ -60,6 +65,20 @@ public class EcadSchematicCheckoutProvider implements CheckoutProvider {
     @Override
     public String getEntityTypeName() {
         return "原理图";
+    }
+
+    /**
+     * 「我的检出」不列原理图这一行。
+     *
+     * <p>原理图在平台对象模型里的身份由同步出的工程数据（{@code ck_eng_document}，
+     * 软类型 {@code SCHEMATIC}）承载，检出时 {@code EcadEngDocSync} 会把
+     * {@code checkedOut / checkedOutBy / checkedOutAt} 镜像过去 —— 同一对象在列表里
+     * 由工程数据那一行代表即可（编号如 SCHEMATIC00006），两边都列就是同一个对象两行。
+     * 检出 / 检入 / 取消检出本身仍走本提供者，不受影响。
+     */
+    @Override
+    public boolean listedInMyCheckouts() {
+        return false;
     }
 
     @Override
@@ -73,7 +92,7 @@ public class EcadSchematicCheckoutProvider implements CheckoutProvider {
             CheckoutVO vo = new CheckoutVO();
             vo.setOid(schematic.getOid());
             vo.setName(schematic.getName());
-            vo.setCode(schematic.getNumber());
+            vo.setCode(resolveCode(schematic));
             vo.setEntityType(getEntityType());
             vo.setEntityTypeName(getEntityTypeName());
             vo.setDisplayVersion(iter.getRevision() + "." + iter.getIteration());
@@ -84,6 +103,26 @@ public class EcadSchematicCheckoutProvider implements CheckoutProvider {
             result.add(vo);
         }
         return result;
+    }
+
+    /**
+     * 检出列表里展示的「编码」。
+     *
+     * <p>优先取关联工程数据的编号：原理图在平台对象模型里的身份（编号 / 版本 / 生命周期）
+     * 由 {@code ck_eng_document}（软类型 SCHEMATIC）承载，如 {@code SCHEMATIC00006}；
+     * 而 {@code ck_ecad_schematic.number} 保存的是 Capture 侧设计编号/设计名
+     * （常见与名称同值，如 {@code capture walkthrough 12_netlisting}），直接展示等于
+     * 把名称当编码重复显示。尚未同步工程数据（老数据 / 回填前）才回落到它。
+     */
+    private String resolveCode(EcadSchematic schematic) {
+        String engDocOid = schematic.getEngDocumentOid();
+        if (engDocOid != null && !engDocOid.isBlank()) {
+            EngineeringDocument engDoc = engDocumentMapper.selectByOid(engDocOid);
+            if (engDoc != null && engDoc.getNumber() != null && !engDoc.getNumber().isBlank()) {
+                return engDoc.getNumber();
+            }
+        }
+        return schematic.getNumber();
     }
 
     @Override

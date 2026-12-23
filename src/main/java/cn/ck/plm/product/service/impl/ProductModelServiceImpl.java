@@ -35,6 +35,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 
 /**
@@ -133,6 +135,7 @@ public class ProductModelServiceImpl implements ProductModelService, SoftTypeIns
 
     @Override
     public Object updateInstance(String oid, Map<String, Object> body) {
+        validateTargetLaunchChange(oid, body);
         ProductModel model = objectMapper.convertValue(body, ProductModel.class);
         model.setOid(oid);
         ProductModel updated = update(model);
@@ -141,6 +144,32 @@ public class ProductModelServiceImpl implements ProductModelService, SoftTypeIns
         ibaDataSupport.mergeIbaValues(HOST, oid, body);
         // 返回实体（不摊平）：Controller 会强转成 ProductModel，Map 会 ClassCastException
         return updated;
+    }
+
+    /**
+     * 编辑表单里改「目标上市日期」时同样要守住：任何已有截止日期不得晚于该日期。
+     * 独立接口（/target-launch-date）已做校验，这里补齐实体编辑入口。
+     */
+    private void validateTargetLaunchChange(String oid, Map<String, Object> body) {
+        if (body == null) {
+            return;
+        }
+        Object raw = body.get("TARGET_LAUNCH_DATE");
+        if (raw == null) {
+            return;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        try {
+            if (text.length() > 10) {
+                text = text.substring(0, 10);
+            }
+            methodologyInstanceService.validateDeadlinesWithinTargetLaunch(oid, LocalDate.parse(text));
+        } catch (DateTimeParseException ignore) {
+            // 日期格式问题交给既有校验；此处仅在解析成功时校验截止日期约束
+        }
     }
 
     /**

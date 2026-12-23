@@ -85,15 +85,26 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { getActivityLogs } from '@/api'
 
+const route = useRoute()
+const LOG_TYPES = ['LOGIN', 'LOGOUT', 'OPERATION', 'ACCESS']
+
 // ---- 筛选条件 ----
 const filters = reactive({
-  activityType: '',
+  activityType: LOG_TYPES.includes(route.query.activityType) ? route.query.activityType : '',
   startDate: null,
   endDate: null
+})
+
+// 从首页等入口带 activityType 跳转过来时同步筛选（组件复用场景也要生效）
+watch(() => route.query.activityType, (type) => {
+  filters.activityType = LOG_TYPES.includes(type) ? type : ''
+  currentPage.value = 1
+  loadLogs()
 })
 
 // ---- 表格数据 ----

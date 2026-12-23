@@ -7,6 +7,7 @@
 
 package cn.ck.plm.softtype.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.process.dto.ProcessStartConflictVO;
 import cn.ck.plm.process.service.api.ProcessEntitySetService;
@@ -72,15 +73,18 @@ public class SoftTypeInstanceController {
      */
     private final ProcessEntitySetService entitySetService;
     private final ObjectMapper objectMapper;
+    private final OperationActivityRecorder activityRecorder;
 
     public SoftTypeInstanceController(SoftTypeInstanceService softTypeInstanceService,
                                       TypeLifecycleStateService typeLifecycleStateService,
                                       ProcessEntitySetService entitySetService,
-                                      ObjectMapper objectMapper) {
+                                      ObjectMapper objectMapper,
+                                      OperationActivityRecorder activityRecorder) {
         this.softTypeInstanceService = softTypeInstanceService;
         this.typeLifecycleStateService = typeLifecycleStateService;
         this.entitySetService = entitySetService;
         this.objectMapper = objectMapper;
+        this.activityRecorder = activityRecorder;
     }
 
     // ==================== 创建 / 读取 ====================
@@ -89,8 +93,12 @@ public class SoftTypeInstanceController {
     @PostMapping
     public ApiResponse<SoftTypeInstanceResult> create(@RequestBody Map<String, Object> body) {
         try {
+            String typeCode = typeCode(body);
             SoftTypeInstanceResult result =
-                    softTypeInstanceService.create(typeCode(body), body);
+                    softTypeInstanceService.create(typeCode, body);
+            String effectiveType = result.getTypeDefinitionCode() != null
+                    ? result.getTypeDefinitionCode() : typeCode;
+            recordTypeOp("创建", effectiveType, result);
             return ApiResponse.ok(result);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
@@ -124,49 +132,130 @@ public class SoftTypeInstanceController {
     /** 更新实例 */
     @PutMapping("/{oid}")
     public ApiResponse<Object> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
-        return execResult(() -> softTypeInstanceService.update(typeCode(body), oid, body), "更新失败");
+        String typeCode = typeCode(body);
+        try {
+            Object entity = softTypeInstanceService.update(typeCode, oid, body);
+            if (entity == null) {
+                return ApiResponse.fail(404, "实例不存在");
+            }
+            recordTypeOp("更新", typeCode, entity);
+            return ApiResponse.ok(entity);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (UnsupportedOperationException e) {
+            return ApiResponse.fail(501, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponse.fail(500, "更新失败: " + e.getMessage());
+        }
     }
 
     /** 重命名（body: { typeDefinitionCode, name }） */
     @PutMapping("/{oid}/rename")
     public ApiResponse<Object> rename(@PathVariable String oid, @RequestBody Map<String, Object> body) {
+        String typeCode = typeCode(body);
         String name = body != null && body.get("name") != null ? body.get("name").toString() : null;
-        return execResult(() -> softTypeInstanceService.rename(typeCode(body), oid, name), "重命名失败");
+        try {
+            Object entity = softTypeInstanceService.rename(typeCode, oid, name);
+            if (entity == null) {
+                return ApiResponse.fail(404, "实例不存在");
+            }
+            recordTypeOp("重命名", typeCode, entity);
+            return ApiResponse.ok(entity);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (UnsupportedOperationException e) {
+            return ApiResponse.fail(501, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponse.fail(500, "重命名失败: " + e.getMessage());
+        }
     }
 
     /** 移动（body: { typeDefinitionCode, containerOid, containerType, folderOid, stageOid }） */
     @PutMapping("/{oid}/move")
     public ApiResponse<Object> move(@PathVariable String oid, @RequestBody Map<String, Object> body) {
-        return execResult(() -> softTypeInstanceService.move(typeCode(body), oid, body), "移动失败");
+        String typeCode = typeCode(body);
+        try {
+            Object entity = softTypeInstanceService.move(typeCode, oid, body);
+            if (entity == null) {
+                return ApiResponse.fail(404, "实例不存在");
+            }
+            recordTypeOp("移动", typeCode, entity);
+            return ApiResponse.ok(entity);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (UnsupportedOperationException e) {
+            return ApiResponse.fail(501, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponse.fail(500, "移动失败: " + e.getMessage());
+        }
     }
 
     /** 另存为（body: { typeDefinitionCode, name }） */
     @PostMapping("/{oid}/save-as")
     public ApiResponse<Object> saveAs(@PathVariable String oid, @RequestBody Map<String, Object> body) {
-        return execResult(() -> softTypeInstanceService.saveAs(typeCode(body), oid, body), "另存为失败");
+        String typeCode = typeCode(body);
+        try {
+            Object entity = softTypeInstanceService.saveAs(typeCode, oid, body);
+            if (entity == null) {
+                return ApiResponse.fail(404, "实例不存在");
+            }
+            recordTypeOp("另存为", typeCode, entity);
+            return ApiResponse.ok(entity);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(400, e.getMessage());
+        } catch (UnsupportedOperationException e) {
+            return ApiResponse.fail(501, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponse.fail(500, "另存为失败: " + e.getMessage());
+        }
     }
 
     /** 新建视图版本（revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid,
                                            @RequestBody(required = false) Map<String, Object> body) {
-        return execVoid(() -> softTypeInstanceService.newViewVersion(typeCode(body), oid),
+        String typeCode = typeCode(body);
+        Object detail = detailForLog(typeCode, oid);
+        ApiResponse<Void> response = execVoid(() -> softTypeInstanceService.newViewVersion(typeCode, oid),
                 "新建视图版本失败");
+        if (response.getCode() == 200) {
+            String action = "新建" + nounOfType(typeCode) + "视图版本";
+            activityRecorder.record(action, activityRecorder.targetNameOf(detail, oid),
+                    activityRecorder.resolveTypeName(typeCode, nounOfType(typeCode)),
+                    pathOfType(typeCode));
+        }
+        return response;
     }
 
     /** 删除实例及其全部子版本 */
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid,
                                     @RequestParam(required = false) String typeDefinitionCode) {
-        return execVoid(() -> softTypeInstanceService.delete(typeDefinitionCode, oid), "删除失败");
+        Object detail = detailForLog(typeDefinitionCode, oid);
+        ApiResponse<Void> response = execVoid(() -> softTypeInstanceService.delete(typeDefinitionCode, oid), "删除失败");
+        if (response.getCode() == 200) {
+            String action = "删除" + nounOfType(typeDefinitionCode);
+            activityRecorder.record(action, activityRecorder.targetNameOf(detail, oid),
+                    activityRecorder.resolveTypeName(typeDefinitionCode, nounOfType(typeDefinitionCode)),
+                    pathOfType(typeDefinitionCode));
+        }
+        return response;
     }
 
     /** 删除最新小版本 */
     @DeleteMapping("/{oid}/latest-iteration")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid,
                                                    @RequestParam(required = false) String typeDefinitionCode) {
-        return execVoid(() -> softTypeInstanceService.deleteLatestIteration(typeDefinitionCode, oid),
+        Object detail = detailForLog(typeDefinitionCode, oid);
+        ApiResponse<Void> response = execVoid(() -> softTypeInstanceService.deleteLatestIteration(typeDefinitionCode, oid),
                 "删除最新小版本失败");
+        if (response.getCode() == 200) {
+            String action = "删除" + nounOfType(typeDefinitionCode) + "最新小版本";
+            activityRecorder.record(action, activityRecorder.targetNameOf(detail, oid),
+                    activityRecorder.resolveTypeName(typeDefinitionCode, nounOfType(typeDefinitionCode)),
+                    pathOfType(typeDefinitionCode));
+        }
+        return response;
     }
 
     /** 查询历史版本 */
@@ -291,8 +380,13 @@ public class SoftTypeInstanceController {
                 return ApiResponse.fail(400, "对象已绑定生命周期模板的最新版本，无需重置");
             }
             final String targetIteration = configured;
-            return execVoid(() -> softTypeInstanceService.resetLifecycleTemplate(
+            Object detail = detailForLog(typeDefinitionCode, oid);
+            ApiResponse<Void> response = execVoid(() -> softTypeInstanceService.resetLifecycleTemplate(
                     typeDefinitionCode, oid, entityVersion, targetIteration), "重置生命周期模板失败");
+            if (response.getCode() == 200) {
+                recordPlainOp("重置生命周期模板", typeDefinitionCode, detail, oid);
+            }
+            return response;
         }
 
         boolean migrate = Boolean.TRUE.equals(body.get("migrateTemplate"))
@@ -311,7 +405,8 @@ public class SoftTypeInstanceController {
             migrateTo = resolveConfiguredMigration(typeDefinitionCode, oid);
         }
         final String migrateToIteration = migrateTo;
-        return execVoid(() -> {
+        Object detail = detailForLog(typeDefinitionCode, oid);
+        ApiResponse<Void> response = execVoid(() -> {
             if (initial) {
                 softTypeInstanceService.resetLifecycleState(
                         typeDefinitionCode, oid, entityVersion, migrateToIteration);
@@ -321,6 +416,11 @@ public class SoftTypeInstanceController {
                         migrateToIteration);
             }
         }, "设置生命周期状态失败");
+        if (response.getCode() == 200) {
+            recordPlainOp(initial ? "退回初始状态" : "设置生命周期状态",
+                    typeDefinitionCode, detail, oid);
+        }
+        return response;
     }
 
     /**
@@ -478,6 +578,81 @@ public class SoftTypeInstanceController {
             }
             return ApiResponse.ok(entity);
         }, failMessage);
+    }
+
+    // ==================== 操作日志 ====================
+
+    private void recordTypeOp(String actionPrefix, String typeCode, Object entity) {
+        String noun = nounOfType(typeCode);
+        activityRecorder.recordTyped(actionPrefix + noun, typeCode, noun, pathOfType(typeCode), entity);
+    }
+
+    private void recordPlainOp(String action, String typeCode, Object detail, String fallbackOid) {
+        String noun = nounOfType(typeCode);
+        activityRecorder.record(action, activityRecorder.targetNameOf(detail, fallbackOid),
+                activityRecorder.resolveTypeName(typeCode, noun), pathOfType(typeCode));
+    }
+
+    private Object detailForLog(String typeCode, String oid) {
+        if (typeCode == null || typeCode.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return softTypeInstanceService.get(typeCode, oid, new LinkedHashMap<>());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String hostOfType(String typeCode) {
+        if (typeCode == null || typeCode.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return softTypeInstanceService.resolveHost(typeCode);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String nounOfType(String typeCode) {
+        String host = hostOfType(typeCode);
+        if (host == null) {
+            return "对象";
+        }
+        switch (host) {
+            case "PART": return "零组件";
+            case "ENG_DOCUMENT": return "工程数据";
+            case "DOCUMENT": return "文档";
+            case "PRODUCT_LINE": return "产品系列";
+            case "PRODUCT_MODEL": return "产品型号";
+            case "CHANGE_REQUEST": return "变更请求";
+            case "CHANGE_NOTICE": return "变更通告";
+            case "CHANGE_TASK": return "变更任务";
+            case "FUNCTIONAL": return "系统";
+            case "ECAD_PROJECT": return "原理图项目";
+            default: return "对象";
+        }
+    }
+
+    private String pathOfType(String typeCode) {
+        String host = hostOfType(typeCode);
+        if (host == null) {
+            return "/";
+        }
+        switch (host) {
+            case "PART": return "/part";
+            case "ENG_DOCUMENT": return "/resource";
+            case "DOCUMENT":
+            case "PRODUCT_LINE":
+            case "PRODUCT_MODEL":
+            case "FUNCTIONAL": return "/product";
+            case "CHANGE_REQUEST":
+            case "CHANGE_NOTICE":
+            case "CHANGE_TASK": return "/change";
+            case "ECAD_PROJECT": return "/ecad";
+            default: return "/";
+        }
     }
 
     /** 无返回值的统一异常映射 */

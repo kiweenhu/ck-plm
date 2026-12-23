@@ -7,6 +7,7 @@
 
 package cn.ck.plm.document.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
 import cn.ck.plm.cls.service.impl.ClsIbaDataSupport;
 import cn.ck.plm.document.dto.DocumentVO;
@@ -41,13 +42,15 @@ public class DocumentController {
     private final ClsIbaDataSupport clsIbaDataSupport;
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
+    private final OperationActivityRecorder activityRecorder;
 
     public DocumentController(DocumentService documentService, IBADataService ibaDataService,
                               ClsIbaDataService clsIbaDataService,
                               IbaDataSupport ibaDataSupport,
                               ClsIbaDataSupport clsIbaDataSupport,
                               ObjectMapper objectMapper,
-                              SoftTypeInstanceService softTypeInstanceService) {
+                              SoftTypeInstanceService softTypeInstanceService,
+                              OperationActivityRecorder activityRecorder) {
         this.documentService = documentService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -55,6 +58,7 @@ public class DocumentController {
         this.clsIbaDataSupport = clsIbaDataSupport;
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -72,7 +76,11 @@ public class DocumentController {
             String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
             SoftTypeInstanceResult result = softTypeInstanceService.createForHost(
                     IBA_ENTITY_TYPE, typeCode != null ? typeCode : IBA_ENTITY_TYPE, body);
-            return ApiResponse.ok((Document) result.getEntity());
+            Document created = (Document) result.getEntity();
+            String effectiveType = created.getTypeDefinitionCode() != null
+                    ? created.getTypeDefinitionCode() : (typeCode != null ? typeCode : IBA_ENTITY_TYPE);
+            recordDocOp("创建文档", effectiveType, created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (Exception e) {
@@ -86,7 +94,9 @@ public class DocumentController {
         try {
             // 更新编排已收敛到 DocumentServiceImpl#updateInstance，与统一入口共用同一实现
             Object entity = softTypeInstanceService.updateForHost(IBA_ENTITY_TYPE, oid, body);
-            return ApiResponse.ok((Document) entity);
+            Document updated = (Document) entity;
+            recordDocOp("更新文档", updated.getTypeDefinitionCode(), updated, null);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -105,6 +115,7 @@ public class DocumentController {
                 return ApiResponse.fail(400, "名称不能为空");
             }
             Document renamed = documentService.rename(oid, name.trim());
+            recordDocOp("重命名文档", renamed.getTypeDefinitionCode(), renamed, null);
             return ApiResponse.ok(renamed);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -125,6 +136,7 @@ public class DocumentController {
                 return ApiResponse.fail(400, "产品系列/型号不能为空");
             }
             Document moved = documentService.move(oid, containerOid, containerType, folderOid, stageOid);
+            recordDocOp("移动文档", moved.getTypeDefinitionCode(), moved, null);
             return ApiResponse.ok(moved);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -137,7 +149,10 @@ public class DocumentController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             documentService.delete(oid);
+            recordDocOp("删除文档", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -150,7 +165,10 @@ public class DocumentController {
     @DeleteMapping("/{oid}/latest-iteration")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             documentService.deleteLatestIteration(oid);
+            recordDocOp("删除文档最新小版本", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
@@ -163,13 +181,43 @@ public class DocumentController {
     @PostMapping("/{oid}/new-view-version")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             documentService.newViewVersion(oid);
+            recordDocOp("新建文档视图版本", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (Exception e) {
             return ApiResponse.fail(500, "新建视图版本失败: " + e.getMessage());
         }
+    }
+
+    /** 记录一次文档操作日志 */
+    private void recordDocOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String effectiveType = typeCode != null ? typeCode : IBA_ENTITY_TYPE;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, "文档"),
+                "/product");
+    }
+
+    private Object detailForLog(String oid) {
+        try {
+            return softTypeInstanceService.getForHost(IBA_ENTITY_TYPE, oid, null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String typeCodeOf(Object detail) {
+        if (detail instanceof Map) {
+            Object code = ((Map<?, ?>) detail).get("typeDefinitionCode");
+            if (code != null) {
+                return code.toString();
+            }
+        }
+        return null;
     }
 
     /**

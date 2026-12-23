@@ -7,6 +7,7 @@
 
 package cn.ck.plm.document.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
 import cn.ck.plm.cls.service.impl.ClsIbaDataSupport;
 import cn.ck.plm.document.dto.EngineeringDocumentVO;
@@ -68,6 +69,7 @@ public class EngineeringDocumentController {
     private final ClsIbaDataSupport clsIbaDataSupport;
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
+    private final OperationActivityRecorder activityRecorder;
 
     public EngineeringDocumentController(EngineeringDocumentService engDocumentService,
                                          IBADataService ibaDataService,
@@ -75,7 +77,8 @@ public class EngineeringDocumentController {
                                          IbaDataSupport ibaDataSupport,
                                          ClsIbaDataSupport clsIbaDataSupport,
                                          ObjectMapper objectMapper,
-                                         SoftTypeInstanceService softTypeInstanceService) {
+                                         SoftTypeInstanceService softTypeInstanceService,
+                                         OperationActivityRecorder activityRecorder) {
         this.engDocumentService = engDocumentService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -83,6 +86,7 @@ public class EngineeringDocumentController {
         this.clsIbaDataSupport = clsIbaDataSupport;
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
+        this.activityRecorder = activityRecorder;
     }
 
     // ==================== 更新 ====================
@@ -94,7 +98,9 @@ public class EngineeringDocumentController {
         try {
             // 更新编排已收敛到 EngineeringDocumentServiceImpl#updateInstance，与统一入口共用同一实现
             Object entity = softTypeInstanceService.updateForHost(HOST, oid, body);
-            return ApiResponse.ok((EngineeringDocument) entity);
+            EngineeringDocument updated = (EngineeringDocument) entity;
+            recordEngDocOp("更新工程数据", updated.getTypeDefinitionCode(), updated, null);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -113,7 +119,9 @@ public class EngineeringDocumentController {
             if (name == null || name.toString().trim().isEmpty()) {
                 return ApiResponse.fail(400, "名称不能为空");
             }
-            return ApiResponse.ok(engDocumentService.rename(oid, name.toString().trim()));
+            EngineeringDocument renamed = engDocumentService.rename(oid, name.toString().trim());
+            recordEngDocOp("重命名工程数据", renamed.getTypeDefinitionCode(), renamed, null);
+            return ApiResponse.ok(renamed);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (Exception e) {
@@ -130,7 +138,9 @@ public class EngineeringDocumentController {
             String containerType = ibaDataSupport.getString(body, "containerType");
             String folderOid = ibaDataSupport.getString(body, "folderOid");
             String stageOid = ibaDataSupport.getString(body, "stageOid");
-            return ApiResponse.ok(engDocumentService.move(oid, containerOid, containerType, folderOid, stageOid));
+            EngineeringDocument moved = engDocumentService.move(oid, containerOid, containerType, folderOid, stageOid);
+            recordEngDocOp("移动工程数据", moved.getTypeDefinitionCode(), moved, null);
+            return ApiResponse.ok(moved);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (Exception e) {
@@ -144,7 +154,10 @@ public class EngineeringDocumentController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             engDocumentService.delete(oid);
+            recordEngDocOp("删除工程数据", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
@@ -157,7 +170,10 @@ public class EngineeringDocumentController {
     @DeleteMapping("/{oid}/latest-iteration")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             engDocumentService.deleteLatestIteration(oid);
+            recordEngDocOp("删除工程数据最新小版本", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
@@ -170,13 +186,43 @@ public class EngineeringDocumentController {
     @PostMapping("/{oid}/new-view-version")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
         try {
+            Object detail = detailForLog(oid);
+            String typeCode = typeCodeOf(detail);
             engDocumentService.newViewVersion(oid);
+            recordEngDocOp("新建工程数据视图版本", typeCode, detail, oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (Exception e) {
             return ApiResponse.fail(500, "新建视图版本失败: " + e.getMessage());
         }
+    }
+
+    /** 记录一次工程数据操作日志 */
+    private void recordEngDocOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String effectiveType = typeCode != null ? typeCode : HOST;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, "工程数据"),
+                "/resource");
+    }
+
+    private Object detailForLog(String oid) {
+        try {
+            return softTypeInstanceService.getForHost(HOST, oid, null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String typeCodeOf(Object detail) {
+        if (detail instanceof Map) {
+            Object code = ((Map<?, ?>) detail).get("typeDefinitionCode");
+            if (code != null) {
+                return code.toString();
+            }
+        }
+        return null;
     }
 
     // ==================== 查询 ====================

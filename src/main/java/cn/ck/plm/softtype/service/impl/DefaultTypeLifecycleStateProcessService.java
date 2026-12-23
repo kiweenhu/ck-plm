@@ -14,8 +14,10 @@ import cn.ck.plm.base.mapper.LifecycleTemplateIterationMapper;
 import cn.ck.plm.base.mapper.LifecycleTemplateMapper;
 import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.base.util.UserContext;
+import cn.ck.plm.softtype.entity.TypeDefinition;
 import cn.ck.plm.softtype.entity.TypeLifecycleStateProcessLink;
 import cn.ck.plm.softtype.entity.TypeLifecycleTemplateLink;
+import cn.ck.plm.softtype.mapper.TypeDefinitionMapper;
 import cn.ck.plm.softtype.mapper.TypeLifecycleStateProcessMapper;
 import cn.ck.plm.softtype.mapper.TypeLifecycleTemplateLinkMapper;
 import cn.ck.plm.softtype.service.api.TypeLifecycleStateProcessService;
@@ -51,19 +53,25 @@ public class DefaultTypeLifecycleStateProcessService implements TypeLifecycleSta
 
     private static final Logger log = LoggerFactory.getLogger(DefaultTypeLifecycleStateProcessService.class);
 
+    /** 类型继承链向上回溯的最大层数（防脏数据成环时死循环） */
+    private static final int MAX_TYPE_DEPTH = 8;
+
     private final TypeLifecycleStateProcessMapper mapper;
     private final TypeLifecycleTemplateLinkMapper typeTemplateLinkMapper;
     private final LifecycleTemplateMapper templateMapper;
     private final LifecycleTemplateIterationMapper iterationMapper;
+    private final TypeDefinitionMapper typeDefinitionMapper;
 
     public DefaultTypeLifecycleStateProcessService(TypeLifecycleStateProcessMapper mapper,
                                                    TypeLifecycleTemplateLinkMapper typeTemplateLinkMapper,
                                                    LifecycleTemplateMapper templateMapper,
-                                                   LifecycleTemplateIterationMapper iterationMapper) {
+                                                   LifecycleTemplateIterationMapper iterationMapper,
+                                                   TypeDefinitionMapper typeDefinitionMapper) {
         this.mapper = mapper;
         this.typeTemplateLinkMapper = typeTemplateLinkMapper;
         this.templateMapper = templateMapper;
         this.iterationMapper = iterationMapper;
+        this.typeDefinitionMapper = typeDefinitionMapper;
     }
 
     @Override
@@ -158,8 +166,23 @@ public class DefaultTypeLifecycleStateProcessService implements TypeLifecycleSta
         if (type == null || status == null) {
             return null;
         }
-        // 1) 业务对象迭代固化的子版本优先：那是它"出生"时用的那一版配置
         String pinned = trimToNull(iterationOid);
+        // 1) 本类型自己配的就用本类型的（含"迭代固化的子版本优先"两步）
+        TypeLifecycleStateProcessLink own = resolveOwnLink(type, status, pinned);
+        if (own != null) {
+            return own;
+        }
+        // 2) 本类型没配 → 沿 parent_oid 向上找最近的祖先：子类型继承父类型的「状态 → 流程」配置
+        return resolveInheritedLink(type, status, pinned);
+    }
+
+    /**
+     * 只在本类型上解析该状态的配置：<b>迭代固化的子版本优先，再回落当前（最新）子版本</b>。
+     *
+     * @param pinned 业务对象迭代固化的生命周期子版本 oid，可为 null
+     */
+    private TypeLifecycleStateProcessLink resolveOwnLink(String type, String status, String pinned) {
+        // 1) 业务对象迭代固化的子版本优先：那是它"出生"时用的那一版配置
         if (pinned != null) {
             TypeLifecycleStateProcessLink pinnedRow = pickPreferred(
                     mapper.selectByTypeIterationStatus(type, pinned, status));
@@ -173,6 +196,41 @@ public class DefaultTypeLifecycleStateProcessService implements TypeLifecycleSta
             return null;
         }
         return pickPreferred(mapper.selectByTypeIterationStatus(type, current.getOid(), status));
+    }
+
+    /**
+     * 沿 {@code parent_oid} 逐级向上，找最近一个"配过该状态"的祖先类型。
+     *
+     * <p>为什么要向上找：界面上的评审流程通常配在<b>父类型</b>（如「工程数据」）上，
+     * 而实际发起时头对象是<b>子类型</b>（如「三维数模」「原理图」）。
+     * 子类型没有自己的配置时，按类型继承的直觉应当继承父类型的配置 ——
+     * 否则用户明明配了流程，发起时却被告知"该类型在该状态下未绑定流程模板"。
+     *
+     * <p>祖先的配置按<b>祖先自己的</b>生命周期子版本解析（父子共用同一模板时迭代 oid 相同，
+     * 第 1 步就已命中）；本类型自己配过的状态不会走到这里，即「子类型优先、父类型兜底」。
+     */
+    private TypeLifecycleStateProcessLink resolveInheritedLink(String type, String status, String pinned) {
+        Set<String> visited = new HashSet<>();
+        visited.add(type);
+        String cursor = type;
+        for (int depth = 0; depth < MAX_TYPE_DEPTH; depth++) {
+            TypeDefinition self = typeDefinitionMapper.selectByOid(cursor);
+            String parent = self == null ? null : trimToNull(self.getParentOid());
+            // 已到根（OOTB 类型 parentOid 为空），或数据异常成环
+            if (parent == null || !visited.add(parent)) {
+                return null;
+            }
+            TypeLifecycleStateProcessLink inherited = resolveOwnLink(parent, status, pinned);
+            if (inherited != null) {
+                log.debug("状态→流程按父类型继承命中: type={} 继承自 parent={} status={}",
+                        type, parent, status);
+                return inherited;
+            }
+            cursor = parent;
+        }
+        log.debug("状态→流程继承链超过 {} 层仍未命中，按未配置处理: type={} status={}",
+                MAX_TYPE_DEPTH, type, status);
+        return null;
     }
 
     @Override

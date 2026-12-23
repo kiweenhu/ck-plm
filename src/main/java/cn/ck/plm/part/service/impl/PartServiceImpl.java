@@ -14,6 +14,7 @@ import cn.ck.plm.resource.service.api.ResourceLibraryService;
 import cn.ck.plm.softtype.dto.SoftTypeInstanceResult;
 import cn.ck.plm.softtype.entity.TypeDefinition;
 import cn.ck.plm.softtype.mapper.TypeDefinitionMapper;
+import cn.ck.plm.softtype.service.api.IBADataService;
 import cn.ck.plm.softtype.service.api.SoftTypeInstanceCapability;
 import cn.ck.plm.softtype.service.impl.IbaDataSupport;
 import cn.ck.plm.base.entity.MasterEntity;
@@ -26,6 +27,7 @@ import cn.ck.plm.base.service.impl.RevisionRuleGuard;
 import cn.ck.plm.base.service.api.LifecycleStatusService;
 import cn.ck.plm.base.service.api.LifecycleTemplateService;
 import cn.ck.plm.base.service.api.ViewService;
+import cn.ck.plm.base.util.TenantContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -66,6 +68,7 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
     private final LifecycleStatusService lifecycleStatusService;
     private final ViewService viewService;
     private final IbaDataSupport ibaDataSupport;
+    private final IBADataService ibaDataService;
     private final ClsIbaDataSupport clsIbaDataSupport;
     private final ClsIbaDataService clsIbaDataService;
     private final ResourceLibraryService resourceLibraryService;
@@ -81,6 +84,7 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
                             LifecycleStatusService lifecycleStatusService,
                             ViewService viewService,
                             IbaDataSupport ibaDataSupport,
+                            IBADataService ibaDataService,
                             ClsIbaDataSupport clsIbaDataSupport,
                             ClsIbaDataService clsIbaDataService,
                             ResourceLibraryService resourceLibraryService,
@@ -95,6 +99,7 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
         this.lifecycleStatusService = lifecycleStatusService;
         this.viewService = viewService;
         this.ibaDataSupport = ibaDataSupport;
+        this.ibaDataService = ibaDataService;
         this.clsIbaDataSupport = clsIbaDataSupport;
         this.clsIbaDataService = clsIbaDataService;
         this.resourceLibraryService = resourceLibraryService;
@@ -154,6 +159,16 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
         }
         Map<String, Object> result = objectMapper.convertValue(part,
                 new TypeReference<Map<String, Object>>() {});
+        // 类型显示名：实体上只存 code（如 STRUCTURAL），界面「类型」列要的是中文名（结构件）。
+        // 与列表（见 #findVOsByFolder）同一口径 —— 不补的话各调用方只能自己兜底，容易兜成「零组件」这类错名
+        String typeName = typeNameOf(part);
+        if (typeName != null) {
+            result.put("typeDefinitionName", typeName);
+        }
+        // 实体 IBA 属性值（ck_type_iba_data，实体级）：与分类 IBA（clsIba）分开返回，
+        // 详情页「IBA 属性」只认这一份，不能靠实体其他字段反推
+        Map<String, Object> entityIba = ibaDataService.getValues(IBA_ENTITY_TYPE, oid);
+        result.put("entityIba", entityIba != null ? entityIba : new HashMap<>());
         // 指定 iterationOid 时返回该迭代，否则返回最新迭代
         String iterationOid = ibaDataSupport.getString(params, "iterationOid");
         PartIteration iteration = iterationOid != null
@@ -738,10 +753,7 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
             vo.setUpdater(part.getUpdater());
             vo.setUpdatedAt(part.getUpdatedAt() != null ? part.getUpdatedAt().toString() : null);
 
-            TypeDefinition td = typeDefinitionMapper.selectByCode(part.getTypeDefinitionCode(), part.getTenantOid(), null);
-            if (td != null) {
-                vo.setTypeDefinitionName(td.getName());
-            }
+            vo.setTypeDefinitionName(typeNameOf(part));
 
             PartIteration latestIter = iterationMapper.selectLatestByMasterOid(part.getOid());
             if (latestIter != null) {
@@ -796,10 +808,7 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
             vo.setUpdater(part.getUpdater());
             vo.setUpdatedAt(part.getUpdatedAt() != null ? part.getUpdatedAt().toString() : null);
 
-            TypeDefinition td = typeDefinitionMapper.selectByCode(part.getTypeDefinitionCode(), part.getTenantOid(), null);
-            if (td != null) {
-                vo.setTypeDefinitionName(td.getName());
-            }
+            vo.setTypeDefinitionName(typeNameOf(part));
 
             PartIteration latestIter = iterationMapper.selectLatestByMasterOid(part.getOid());
             if (latestIter != null) {
@@ -857,5 +866,22 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
         if (oid == null) return null;
         String trimmed = oid.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 类型显示名（code → 中文名，如 STRUCTURAL → 结构件）。
+     *
+     * <p>为什么不用 {@code part.getTenantOid()}：<b>Part 实体的查询不取 tenant_oid</b>，
+     * 那个字段在读取路径上恒为 null，按它查类型行必然查不到 —— 界面于是只能退化成显示 code，
+     * 或由调用方兜底成「零组件」这类与真实类型不符的字样（结构件尤其容易被兜错）。
+     * 所以：对象上取不到就回落到当前租户上下文。
+     */
+    private String typeNameOf(Part part) {
+        if (part == null || part.getTypeDefinitionCode() == null) {
+            return null;
+        }
+        String tenant = part.getTenantOid() != null ? part.getTenantOid() : TenantContext.get();
+        TypeDefinition td = typeDefinitionMapper.selectByCode(part.getTypeDefinitionCode(), tenant, null);
+        return td == null ? null : td.getName();
     }
 }

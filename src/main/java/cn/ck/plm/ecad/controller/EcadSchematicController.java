@@ -7,6 +7,7 @@
 
 package cn.ck.plm.ecad.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.ecad.dto.BomSyncItem;
 import cn.ck.plm.ecad.dto.BomSyncResult;
@@ -43,9 +44,12 @@ public class EcadSchematicController {
     private static final Logger log = LoggerFactory.getLogger(EcadSchematicController.class);
 
     private final EcadSchematicService schematicService;
+    private final OperationActivityRecorder activityRecorder;
 
-    public EcadSchematicController(EcadSchematicService schematicService) {
+    public EcadSchematicController(EcadSchematicService schematicService,
+                                   OperationActivityRecorder activityRecorder) {
         this.schematicService = schematicService;
+        this.activityRecorder = activityRecorder;
     }
 
     /** 创建原理图对象（挂在设计项目下；number 为空自动生成） */
@@ -56,7 +60,9 @@ public class EcadSchematicController {
             if (projectId != null && !projectId.isBlank()) {
                 schematic.setProjectOid(projectId);
             }
-            return ApiResponse.ok(schematicService.create(schematic, UserContext.get()));
+            EcadSchematic created = schematicService.create(schematic, UserContext.get());
+            recordSchematicOp("创建原理图", created, schematic.getOid());
+            return ApiResponse.ok(created);
         } catch (Exception e) {
             log.error("创建原理图失败", e);
             return ApiResponse.fail(500, "创建原理图失败: " + e.getMessage());
@@ -169,7 +175,9 @@ public class EcadSchematicController {
     @PostMapping("/{oid}/revisions")
     public ApiResponse<EcadSchematicIteration> newRevision(@PathVariable String oid) {
         try {
-            return ApiResponse.ok(schematicService.newRevision(oid, UserContext.get()));
+            EcadSchematicIteration iteration = schematicService.newRevision(oid, UserContext.get());
+            recordSchematicOp("新建原理图大版本", schematicService.findByOid(oid), oid);
+            return ApiResponse.ok(iteration);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(404, e.getMessage());
         } catch (IllegalStateException e) {
@@ -227,6 +235,12 @@ public class EcadSchematicController {
             log.error("查询设计实例失败: {}", oid, e);
             return ApiResponse.fail(500, "查询设计实例失败: " + e.getMessage());
         }
+    }
+
+    private void recordSchematicOp(String action, EcadSchematic schematic, String fallbackOid) {
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(schematic, fallbackOid),
+                "原理图", "/ecad");
     }
 
     /** 检出请求体 */

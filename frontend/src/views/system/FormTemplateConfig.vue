@@ -78,9 +78,9 @@
         </template>
         <template v-else-if="column.key === 'action'">
           <a class="ftc-link" @click="openEdit(record)">编辑</a>
-          <!-- 内置表单不渲染删除：它由启动器登记，删了下次启动又回来 -->
+          <!-- 内置 / OOTB 表单不渲染删除：契约固化在代码里，停用即可 -->
           <a-popconfirm
-            v-if="!record.builtin"
+            v-if="!isOotbForm(record)"
             title="删除这张表单？已引用它的流程节点会回落到内置默认表单"
             ok-text="删除"
             cancel-text="取消"
@@ -132,13 +132,13 @@
         <a-form-item label="渲染组件">
           <a-input
             v-model:value="form.component"
-            :disabled="form.builtin"
+            :disabled="componentLocked"
             placeholder="如：EcnTaskExecuteForm（留空 = 通用表单）"
           />
           <div class="ftc-form__hint">
             前端已实现的表单组件名（见 <code>components/task/taskForms</code> 的注册表）。填了才会渲染
             专属表单；留空或写错一律回落到「同意 / 驳回」通用表单，办理不会因此打不开。
-            内置模板的组件由代码固化，不可改。
+            {{ componentLocked ? '系统默认表单（OOTB）的渲染组件由代码固化，编码不可修改。' : '内置模板的组件由代码固化，不可改。' }}
           </div>
         </a-form-item>
 
@@ -262,6 +262,14 @@ async function load() {
 const modalOpen = ref(false)
 const editing = ref(false)
 const form = ref(emptyForm())
+
+/** builtin=true 即 OOTB 系统默认表单（平台内置 + 行业包配置的表单）；不可删除、渲染组件不可改 */
+function isOotbForm(record) {
+  return !!record?.builtin
+}
+
+/** OOTB 表单：编辑时渲染组件不可修改 */
+const componentLocked = computed(() => editing.value && form.value.builtin)
 
 function emptyForm() {
   return {

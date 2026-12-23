@@ -9,6 +9,7 @@ package cn.ck.plm.product.mapper;
 
 import cn.ck.plm.product.entity.Deliverable;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -56,4 +57,7 @@ public interface DeliverableMapper {
      * 它同时是"关联交付项"权限的判据（谁负责谁关联，见 ProductTeamRoleResolver）。
      */
     int updateOwnerRole(String oid, String ownerRole);
+
+    /** 设置 / 清除交付件计划完成日（由阶段门 Deadline + 工期偏移自动计算；null = 清除） */
+    int updateDueDate(String oid, LocalDate dueDate);
 }

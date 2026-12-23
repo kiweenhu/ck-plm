@@ -9,7 +9,9 @@ package cn.ck.plm.product.service.impl;
 
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.iam.entity.Role;
+import cn.ck.plm.iam.entity.User;
 import cn.ck.plm.iam.mapper.RoleMapper;
+import cn.ck.plm.iam.mapper.UserMapper;
 import cn.ck.plm.product.entity.ProductLine;
 import cn.ck.plm.product.entity.ProductModel;
 import cn.ck.plm.product.entity.TeamMember;
@@ -20,8 +22,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -87,17 +91,20 @@ public class ProductTeamRoleResolver {
     private final ProductLineMapper productLineMapper;
     private final ProductModelMapper productModelMapper;
     private final RoleMapper roleMapper;
+    private final UserMapper userMapper;
     private final ProductTeamVisibility teamVisibility;
 
     public ProductTeamRoleResolver(TeamMemberMapper teamMemberMapper,
                                    ProductLineMapper productLineMapper,
                                    ProductModelMapper productModelMapper,
                                    RoleMapper roleMapper,
+                                   UserMapper userMapper,
                                    ProductTeamVisibility teamVisibility) {
         this.teamMemberMapper = teamMemberMapper;
         this.productLineMapper = productLineMapper;
         this.productModelMapper = productModelMapper;
         this.roleMapper = roleMapper;
+        this.userMapper = userMapper;
         this.teamVisibility = teamVisibility;
     }
 
@@ -229,6 +236,68 @@ public class ProductTeamRoleResolver {
             return false;
         }
         return names.contains(want) || myRoleCodesUnder(ownerOid).contains(want);
+    }
+
+    /**
+     * 团队角色 → 成员显示名列表：用于交付件「责任人」列展示。
+     *
+     * <p>归属口径与权限判定一致（型号 = 本型号团队 + 逐级父系列团队；系列 = 本系列团队）。
+     * 返回值同时按角色码（{@code PRODUCT_MANAGER}）和团队里填的中文角色名建索引，
+     * 以兼容交付件责任人列存中文名的存量数据。姓名取 {@code ck_user.display_name}，
+     * 用户缺失时退回用户名；同一角色多人时保持团队与用户顺序。
+     *
+     * @param ownerOid 产品系列 / 型号 oid
+     * @return 角色码 / 角色名 → 成员显示名列表（没有成员的角色不出现在表中）
+     */
+    public Map<String, List<String>> teamMemberNamesByRoleCodeUnder(String ownerOid) {
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        if (ownerOid == null || ownerOid.isBlank()) {
+            return result;
+        }
+        Map<String, String> nameToCode = roleNameToCode();
+        Map<String, String> displayNameCache = new HashMap<>();
+        Map<String, LinkedHashSet<String>> namesByRole = new LinkedHashMap<>();
+        for (String teamOid : teamOidsOfOwner(ownerOid.trim())) {
+            for (TeamMember member : safeMembers(teamOid)) {
+                if (member == null || member.getRoleName() == null || member.getUserId() == null) {
+                    continue;
+                }
+                String roleName = member.getRoleName().trim();
+                String userId = member.getUserId().trim();
+                if (roleName.isEmpty() || userId.isEmpty()) {
+                    continue;
+                }
+                String displayName = displayNameCache.computeIfAbsent(userId, this::displayNameOfUser);
+                String code = nameToCode.get(roleName);
+                addRoleMember(namesByRole, code, displayName);
+                addRoleMember(namesByRole, roleName, displayName);
+            }
+        }
+        for (Map.Entry<String, LinkedHashSet<String>> entry : namesByRole.entrySet()) {
+            result.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        }
+        return result;
+    }
+
+    private void addRoleMember(Map<String, LinkedHashSet<String>> namesByRole,
+                               String roleKey, String displayName) {
+        if (roleKey == null || roleKey.isBlank()) {
+            return;
+        }
+        namesByRole.computeIfAbsent(roleKey, k -> new LinkedHashSet<>()).add(displayName);
+    }
+
+    /** 用户名 → 显示名（取不到 / 查库失败退回用户名本身） */
+    private String displayNameOfUser(String username) {
+        try {
+            User user = userMapper.selectByUsername(username);
+            if (user != null && user.getDisplayName() != null && !user.getDisplayName().isBlank()) {
+                return user.getDisplayName().trim();
+            }
+        } catch (Exception e) {
+            log.warn("读取团队成员显示名失败，退回用户名: user={} err={}", username, e.getMessage());
+        }
+        return username;
     }
 
     // ==================== 内部 ====================

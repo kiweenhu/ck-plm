@@ -39,16 +39,19 @@ import cn.ck.plm.product.mapper.MetricMapper;
 import cn.ck.plm.product.mapper.ReviewMapper;
 import cn.ck.plm.product.mapper.RuleMapper;
 import cn.ck.plm.product.service.api.MethodologyInstanceService;
+import cn.ck.plm.softtype.service.api.IBADataService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * {@link MethodologyInstanceService} 的实现。
@@ -84,6 +87,8 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
     private final DashboardMapper dashboardMapper;
 
     private final TenantMapper tenantMapper;
+    /** 目标上市日期（IBA TARGET_LAUNCH_DATE）：所有截止日期不得超过它 */
+    private final IBADataService ibaDataService;
     /** 角色字典：交付件的责任人库里只存 code，展示时要换成 name（见 {@link #fillOwnerRoleNames}） */
     private final RoleMapper roleDictMapper;
     /**
@@ -115,6 +120,7 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
                                           MetricMapper metricMapper,
                                           DashboardMapper dashboardMapper,
                                           TenantMapper tenantMapper,
+                                          IBADataService ibaDataService,
                                           RoleMapper roleDictMapper,
                                           ProductTeamRoleResolver roleResolver,
                                           ReviewProcessEvaluator reviewProcessEvaluator,
@@ -132,6 +138,7 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
         this.metricMapper = metricMapper;
         this.dashboardMapper = dashboardMapper;
         this.tenantMapper = tenantMapper;
+        this.ibaDataService = ibaDataService;
         this.roleDictMapper = roleDictMapper;
         this.roleResolver = roleResolver;
         this.reviewProcessEvaluator = reviewProcessEvaluator;
@@ -172,7 +179,8 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
         String oid = ownerOid.trim();
         List<Deliverable> deliverables = deliverableMapper.selectByOwnerOid(oid);
         // 责任人库里只有角色 code，这里补上角色名（界面显示「系统工程师」而不是 SYSTEM_ENGINEER）
-        fillOwnerRoleNames(deliverables);
+        // 以及团队里担任该角色的成员姓名（配置了成员则优先显示责任人，没配置才显示角色名）
+        fillOwnerRoleNames(oid, deliverables);
         bundle.setDeliverables(deliverables);
         // 阶段门：同评审一样现算 —— 库里的 status 是快照值，决策流程发起后变化只在流程侧
         // （否则点了「发起」、流程都走到材料核对节点了，行上还是「未开始」）
@@ -201,7 +209,7 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
      *
      * <p>取字典失败不影响列表：名字留空，前端退回显示 code —— 宁可显示 code，也不整页报错。
      */
-    private void fillOwnerRoleNames(List<Deliverable> deliverables) {
+    private void fillOwnerRoleNames(String ownerOid, List<Deliverable> deliverables) {
         if (deliverables == null || deliverables.isEmpty()) {
             return;
         }
@@ -217,10 +225,25 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
         } catch (Exception e) {
             log.warn("读取角色字典失败，责任人退回显示角色码: {}", e.getMessage());
         }
+        // 团队角色 → 成员姓名（一次查完；没有配置成员的角色不在表里，界面退回显示角色名）
+        Map<String, List<String>> membersByRole = Map.of();
+        try {
+            membersByRole = roleResolver.teamMemberNamesByRoleCodeUnder(ownerOid);
+        } catch (Exception e) {
+            log.warn("读取团队成员失败，责任人退回显示角色名: owner={} err={}", ownerOid, e.getMessage());
+        }
         for (Deliverable d : deliverables) {
             String code = d.getOwnerRole();
-            if (code != null && !code.isBlank()) {
-                d.setOwnerRoleName(nameByCode.get(code));
+            if (code == null || code.isBlank()) {
+                continue;
+            }
+            String roleName = nameByCode.get(code);
+            if (roleName != null) {
+                d.setOwnerRoleName(roleName);
+            }
+            List<String> memberNames = membersByRole.get(code.trim());
+            if (memberNames != null && !memberNames.isEmpty()) {
+                d.setOwnerMemberNames(String.join("、", memberNames));
             }
         }
     }
@@ -254,13 +277,14 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
 
     @Override
     @Transactional
-    public void tailor(String kind, String oid, Boolean disabled, Boolean mandatory, String ownerRole) {
+    public void tailor(String kind, String oid, Boolean disabled, Boolean mandatory, String ownerRole,
+                       LocalDate deadline, boolean deadlineProvided) {
         if (oid == null || oid.trim().isEmpty()) {
             throw new IllegalArgumentException("实例 oid 不能为空");
         }
-        if (disabled == null && mandatory == null && ownerRole == null) {
+        if (disabled == null && mandatory == null && ownerRole == null && !deadlineProvided) {
             throw new IllegalArgumentException(
-                    "至少要给 disabled（停用/恢复）/ mandatory（改强制项）/ ownerRole（改责任人）之一");
+                    "至少要给 disabled（停用/恢复）/ mandatory（改强制项）/ ownerRole（改责任人）/ deadline（阶段门 / 技术评审截止日期）之一");
         }
         String target = oid.trim();
         String k = kind == null ? "" : kind.trim();
@@ -274,6 +298,9 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
         if (!roleResolver.canTailorUnder(ownerOid)) {
             throw new SecurityException(
                     "没有裁剪权：本操作限该系列 / 型号团队里的「产品经理」（或管理员）");
+        }
+        if (deadlineProvided && !"gate".equals(k) && !"review".equals(k)) {
+            throw new IllegalArgumentException("只有阶段门 / 技术评审支持设置截止日期；" + k + " 不支持");
         }
         // 已经"动起来"的不能标记「本项目不适用」：停用等于把在跑的 / 已留痕的记录从清单里抹掉
         // —— 办到一半的人回头看列表，自己那条不见了（2026-10-26 用户口径："已经在进行中的不可以裁剪"）。
@@ -300,26 +327,197 @@ public class MethodologyInstanceServiceImpl implements MethodologyInstanceServic
             case "rule":
                 if (mandatory != null) {
                     throw new IllegalArgumentException(
-                            "只有交付件支持改「强制 ↔ 可选」；" + k + " 的裁剪只有停用/恢复");
+                            "只有交付件支持改「强制 ↔ 可选」；" + k + " 的裁剪只有停用/恢复"
+                                    + (("gate".equals(k) || "review".equals(k)) ? "与截止日期" : ""));
                 }
                 if (ownerRole != null) {
                     throw new IllegalArgumentException(
-                            "只有交付件有「责任人」；" + k + " 的裁剪只有停用/恢复");
+                            "只有交付件有「责任人」；" + k + " 的裁剪只有停用/恢复"
+                                    + (("gate".equals(k) || "review".equals(k)) ? "与截止日期" : ""));
                 }
-                // 到这里 disabled 必非空（三字段都空的情形已在上面拦下）
-                int affected = switch (k) {
-                    case "gate" -> gateMapper.updateDisabled(target, disabled);
-                    case "review" -> reviewMapper.updateDisabled(target, disabled);
-                    default -> ruleMapper.updateDisabled(target, disabled);
-                };
-                requireAffected(affected, k, target);
+                if ("gate".equals(k) || "review".equals(k)) {
+                    if (disabled != null) {
+                        int affected = "gate".equals(k)
+                                ? gateMapper.updateDisabled(target, disabled)
+                                : reviewMapper.updateDisabled(target, disabled);
+                        requireAffected(affected, k, target);
+                    }
+                    if (deadlineProvided) {
+                        if ("gate".equals(k)) {
+                            Gate gate = gateMapper.selectByOid(target);
+                            if (gate == null) {
+                                throw new IllegalArgumentException(
+                                        "实例不存在或不属于当前租户: " + k + "/" + target);
+                            }
+                            LocalDate launchDate = targetLaunchDateOf(gate.getOwnerOid(), gate.getOwnerType());
+                            assertDeadlineWithinLaunchDate(deadline, launchDate);
+                            requireAffected(gateMapper.updateDeadline(target, deadline), k, target);
+                            recalcDeliverableDeadlines(gate.getOwnerOid(), gate.getStageKey(),
+                                    gate.getCode(), deadline, launchDate);
+                        } else {
+                            Review review = reviewMapper.selectByOid(target);
+                            if (review == null) {
+                                throw new IllegalArgumentException(
+                                        "实例不存在或不属于当前租户: " + k + "/" + target);
+                            }
+                            LocalDate launchDate = targetLaunchDateOf(review.getOwnerOid(), review.getOwnerType());
+                            assertDeadlineWithinLaunchDate(deadline, launchDate);
+                            requireAffected(reviewMapper.updateDeadline(target, deadline), k, target);
+                            recalcDeliverableDeadlines(review.getOwnerOid(), resolveReviewStageKey(review),
+                                    review.getGate(), deadline, launchDate);
+                        }
+                    }
+                } else {
+                    if (disabled == null) {
+                        throw new IllegalArgumentException(k + " 的裁剪只支持停用/恢复");
+                    }
+                    requireAffected(ruleMapper.updateDisabled(target, disabled), k, target);
+                }
                 break;
             default:
                 throw new IllegalArgumentException(
                         "不支持裁剪的类别: " + kind + "（只支持 deliverable / gate / review / rule）");
         }
-        log.info("实例裁剪: kind={} oid={} owner={} disabled={} mandatory={} ownerRole={}",
-                k, target, ownerOid, disabled, mandatory, ownerRole);
+        log.info("实例裁剪: kind={} oid={} owner={} disabled={} mandatory={} ownerRole={} deadline={}",
+                k, target, ownerOid, disabled, mandatory, ownerRole,
+                deadlineProvided ? String.valueOf(deadline) : "<unchanged>");
+    }
+
+    /**
+     * 技术评审的有效阶段：优先自己快照上的 stageKey（新数据）；老数据 stageKey 为空，
+     * 通过它挂的门码（{@code review.gate}）回查同归属下的门实例拿所属阶段。
+     */
+    private String resolveReviewStageKey(Review review) {
+        if (review == null) {
+            return null;
+        }
+        if (review.getStageKey() != null && !review.getStageKey().isBlank()) {
+            return review.getStageKey();
+        }
+        String gateCode = review.getGate();
+        if (gateCode == null || gateCode.isBlank() || review.getOwnerOid() == null) {
+            return null;
+        }
+        List<Gate> gates = gateMapper.selectByOwnerOid(review.getOwnerOid());
+        for (Gate g : gates) {
+            if (gateCode.equals(g.getCode())) {
+                return g.getStageKey();
+            }
+        }
+        return null;
+    }
+
+    /** 读取归属单元的目标上市日期（IBA TARGET_LAUNCH_DATE）；未设置 / 读取失败返回 null（按不限制处理） */
+    private LocalDate targetLaunchDateOf(String ownerOid, String ownerType) {
+        if (ownerOid == null || ownerOid.isBlank()) {
+            return null;
+        }
+        String host;
+        if ("MODEL".equalsIgnoreCase(ownerType)) {
+            host = "PRODUCT_MODEL";
+        } else if ("LINE".equalsIgnoreCase(ownerType)) {
+            host = "PRODUCT_LINE";
+        } else {
+            return null;
+        }
+        try {
+            Object raw = ibaDataService.getValues(host, ownerOid).get("TARGET_LAUNCH_DATE");
+            if (raw == null) {
+                return null;
+            }
+            String text = String.valueOf(raw).trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            if (text.length() > 10) {
+                text = text.substring(0, 10);
+            }
+            return LocalDate.parse(text);
+        } catch (Exception e) {
+            log.warn("读取目标上市日期失败，按未设置处理: owner={} type={} err={}",
+                    ownerOid, ownerType, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 截止日期不得晚于目标上市日期（未设定目标上市日期时不限制） */
+    private void assertDeadlineWithinLaunchDate(LocalDate deadline, LocalDate launchDate) {
+        if (deadline != null && launchDate != null && deadline.isAfter(launchDate)) {
+            throw new IllegalArgumentException("截止日期不能晚于目标上市日期（" + launchDate + "）");
+        }
+    }
+
+    @Override
+    public void validateDeadlinesWithinTargetLaunch(String ownerOid, LocalDate targetLaunchDate) {
+        if (ownerOid == null || ownerOid.isBlank() || targetLaunchDate == null) {
+            return;
+        }
+        for (Gate g : gateMapper.selectByOwnerOid(ownerOid)) {
+            if (g.getDeadline() != null && g.getDeadline().isAfter(targetLaunchDate)) {
+                throw new IllegalArgumentException("阶段门「" + instanceLabel(g.getCode(), g.getName())
+                        + "」的截止日期 " + g.getDeadline() + " 晚于目标上市日期 " + targetLaunchDate
+                        + "，请先调整该截止日期");
+            }
+        }
+        for (Review r : reviewMapper.selectByOwnerOid(ownerOid)) {
+            if (r.getDeadline() != null && r.getDeadline().isAfter(targetLaunchDate)) {
+                throw new IllegalArgumentException("技术评审「" + instanceLabel(r.getCode(), r.getName())
+                        + "」的截止日期 " + r.getDeadline() + " 晚于目标上市日期 " + targetLaunchDate
+                        + "，请先调整该截止日期");
+            }
+        }
+        for (Deliverable d : deliverableMapper.selectByOwnerOid(ownerOid)) {
+            if (d.getDueDate() != null && d.getDueDate().isAfter(targetLaunchDate)) {
+                throw new IllegalArgumentException("交付件「" + instanceLabel(d.getCode(), d.getName())
+                        + "」的截止日期 " + d.getDueDate() + " 晚于目标上市日期 " + targetLaunchDate
+                        + "，请先调整相关阶段门 / 技术评审的截止日期");
+            }
+        }
+    }
+
+    private String instanceLabel(String code, String name) {
+        if (code != null && !code.isBlank()) {
+            return name != null && !name.isBlank() ? code + " " + name : code;
+        }
+        return name == null ? "" : name;
+    }
+
+    /**
+     * 阶段门 / 技术评审截止日期设置或清除后，自动重算同阶段交付件的计划完成日：
+     * {@code dueDate = deadline + dueOffsetDays}（负数 = 提前；未填偏移按 0 天算）；
+     * 若设置了目标上市日期，计算结果也不得超过该日期（超出则钳到目标上市日期）。
+     * 清除截止日期时同步清空这些交付件的 dueDate —— 不留一个失去依据的旧日期。
+     *
+     * <p>匹配口径按<b>所属阶段</b>（同一 owner 下 stageKey 相同）：交付件的 gate 字段历史上指向
+     * TR 技术门，而页面上可设置截止日期的是决策门（CHARTER / PDCP…）或技术评审，它们同属一个阶段，
+     * 用 stageKey 才不会出现"设了截止日期、交付件却算不出来"。无阶段信息时才退回按门码匹配。
+     */
+    private void recalcDeliverableDeadlines(String ownerOid, String stageKey, String gateCode,
+                                            LocalDate deadline, LocalDate launchDate) {
+        if (ownerOid == null) {
+            return;
+        }
+        List<Deliverable> deliverables = deliverableMapper.selectByOwnerOid(ownerOid);
+        for (Deliverable d : deliverables) {
+            boolean match;
+            if (stageKey != null && !stageKey.isBlank()) {
+                match = stageKey.equals(d.getStageKey());
+            } else {
+                match = gateCode != null && gateCode.equals(d.getGate());
+            }
+            if (!match) {
+                continue;
+            }
+            int offset = d.getDueOffsetDays() == null ? 0 : d.getDueOffsetDays();
+            LocalDate dueDate = deadline == null ? null : deadline.plusDays(offset);
+            if (dueDate != null && launchDate != null && dueDate.isAfter(launchDate)) {
+                dueDate = launchDate;
+            }
+            if (Objects.equals(d.getDueDate(), dueDate)) {
+                continue;
+            }
+            deliverableMapper.updateDueDate(d.getOid(), dueDate);
+        }
     }
 
     /**

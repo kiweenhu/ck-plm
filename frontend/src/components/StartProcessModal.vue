@@ -107,19 +107,25 @@
         <div class="ck-section__title">
           业务对象
           <span class="ck-section__hint">
-            共 {{ entities.length }} 个 · 只有<b>同类型 + 同生命周期状态</b>的对象能一起走同一道审批
+            共 {{ entities.length }} 个 ·
+            <template v-if="allowMixedEntityTypes">
+              结构评审会同时带上传动 Part 与数模，但<b>生命周期状态必须一致</b>
+            </template>
+            <template v-else>
+              只有<b>同类型 + 同生命周期状态</b>的对象能一起走同一道审批（结构件与其数模 / 图纸等工程数据可同批）
+            </template>
           </span>
         </div>
 
         <a-table
           :columns="entityColumns"
-          :data-source="entities"
+          :data-source="visibleEntities"
           size="small"
           row-key="oid"
           :pagination="false"
           :locale="{ emptyText: '至少需要一个业务对象' }"
         >
-          <template #bodyCell="{ column, record, index }">
+          <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'code'">
               <code class="sp-code">{{ record.code || record.entityCode || '-' }}</code>
             </template>
@@ -136,12 +142,21 @@
               <a
                 v-if="entities.length > 1"
                 class="sp-remove"
-                @click="removeEntity(index)"
+                @click="removeEntity(record)"
               >移除</a>
               <span v-else class="ck-cell-muted">不可移除</span>
             </template>
           </template>
         </a-table>
+
+        <!-- 折叠分组：结构评审里"其他数模"默认收起（仍会随批次提交），清单先给要审的 Part -->
+        <div v-if="hasFoldGroup" class="sp-fold">
+          <a class="sp-fold__toggle" @click="foldCollapsed = !foldCollapsed">
+            <span class="sp-fold__caret">{{ foldCollapsed ? '▸' : '▾' }}</span>
+            {{ foldGroupLabel }} {{ foldedEntities.length }} 个
+            {{ foldCollapsed ? '（已收起，仍会一起提交）' : '（已展开）' }}
+          </a>
+        </div>
 
         <!-- 内联添加：一行搜索下拉 + 添加按钮（不再开第二个弹窗） -->
         <div class="sp-add">
@@ -165,7 +180,7 @@
           </a-button>
         </div>
         <div class="sp-add__hint">
-          只列「{{ typeLabel }}」的对象；<b>状态与本批不一致的会置灰，添加时也会被拦下并说明原因</b>
+          只列「{{ typeScopeLabel }}」的对象；<b>状态与本批不一致的会置灰，添加时也会被拦下并说明原因</b>
         </div>
       </div>
 
@@ -290,6 +305,7 @@ import {
 import {
   entityCandidates,
   entityLine,
+  isStructuralReviewType,
   runningBlockReason,
   sameProcessingBucket,
   sameStatus,
@@ -357,6 +373,17 @@ const props = defineProps({
    * 普通入口为空，行为与从前一致（表单全空手填）。
    */
   preset: { type: Object, default: null },
+  /**
+   * 折叠分组：实体上带 `_entityGroup === foldGroupKey` 的行，在清单里收进一个可展开的分组
+   * （结构评审的"其他数模"就是这样：仍随批次提交，但默认收起，不淹没要审的 Part）。
+   */
+  foldGroupKey: { type: String, default: '' },
+  foldGroupLabel: { type: String, default: '其他对象' },
+  /**
+   * 允许同批出现不同类型。<b>仅结构评审使用</b>：Part 与它的数模本就不同类，
+   * 这时同批只校验生命周期状态，不再要求类型一致（见 utils/processEntities 的默认规则）。
+   */
+  allowMixedEntityTypes: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:visible', 'success'])
 
@@ -507,6 +534,15 @@ const typeLabel = computed(
   () => entities.value[0]?.typeDefinitionName || props.business?.typeDefinitionName
     || batchTypeCode.value || '同类型',
 )
+/**
+ * 候选的类型口径说明。
+ *
+ * <p>结构评审的批次本来就跨两类（数模 + 反查出的结构件），候选列表也按同一组放行 ——
+ * 这里不能只说「只列三维数模的对象」，否则用户会以为搜结构件是个误会。
+ */
+const typeScopeLabel = computed(
+  () => (isStructuralReviewType(batchTypeCode.value) ? '结构件 / 工程数据' : typeLabel.value),
+)
 const statusLabel = computed(
   () => entities.value[0]?.statusName || props.business?.statusName || batchStatusCode.value || '',
 )
@@ -518,6 +554,23 @@ const entityColumns = [
   { key: 'status', title: '状态', width: 110 },
   { key: 'action', title: '操作', width: 90 },
 ]
+
+/**
+ * 折叠分组（结构评审的"其他数模"）：默认收起，但<b>仍随批次提交</b>。
+ * 清单第一眼只给要审的 Part，数模变成长列表时才展开 —— 见 StartProcessModal#foldGroupKey。
+ */
+const foldCollapsed = ref(true)
+const foldedEntities = computed(
+  () => (props.foldGroupKey
+    ? entities.value.filter((e) => e._entityGroup === props.foldGroupKey)
+    : []),
+)
+const hasFoldGroup = computed(() => foldedEntities.value.length > 0)
+/** 表格实际显示的行：收起时滤掉折叠组；移除仍按 oid 作用于完整清单 */
+const visibleEntities = computed(() => {
+  if (!hasFoldGroup.value || !foldCollapsed.value) return entities.value
+  return entities.value.filter((e) => e._entityGroup !== props.foldGroupKey)
+})
 
 // ==================== 添加业务对象（内联，不再套第二个弹窗） ====================
 
@@ -599,27 +652,40 @@ function rebuildOptions() {
  *
  * <p>为什么在"搜索"阶段就判、而不是等"添加到本批"：用户扫列表时就该看出谁不能选 ——
  * 允许点、点了才被拒，正是这次要消灭的体验。
+ *
+ * <p>按<b>候选各自的类型</b>分组问，而不是一律用本批的类型：结构评审的候选跨两类
+ * （三维数模 + 结构件），拿数模的类型去问结构件，后端会按错误的宿主解析大版本，
+ * 判定就不作数 —— 结果是在流程中的结构件照样能加进来，直到发起才整批被拒。
  */
 async function probeRunning(candidates) {
-  const todo = candidates
-    .map((c) => c.oid)
-    .filter((oid) => oid && !runningChecked.has(oid))
+  const todo = (candidates || [])
+    .filter((c) => c?.oid && !runningChecked.has(c.oid))
   if (!todo.length) {
     return
   }
-  todo.forEach((oid) => runningChecked.add(oid))
+  todo.forEach((c) => runningChecked.add(c.oid))
+  const byType = new Map()
+  for (const c of todo) {
+    const typeCode = c.typeDefinitionCode || batchTypeCode.value
+    if (!byType.has(typeCode)) {
+      byType.set(typeCode, [])
+    }
+    byType.get(typeCode).push(c.oid)
+  }
   try {
-    const res = await getRunningEntityOids(batchTypeCode.value, todo)
-    const hits = new Set(res?.code === 200 ? (res.data || []) : [])
     // 以本次结果为准（加进命中的、去掉已结束的）：对象可能在这两次搜索之间跑完了流程，
     // 只加不删会让它一直灰着
     const next = new Set(runningOids.value)
-    todo.forEach((oid) => (hits.has(oid) ? next.add(oid) : next.delete(oid)))
+    for (const [typeCode, oids] of byType) {
+      const res = await getRunningEntityOids(typeCode, oids)
+      const hits = new Set(res?.code === 200 ? (res.data || []) : [])
+      oids.forEach((oid) => (hits.has(oid) ? next.add(oid) : next.delete(oid)))
+    }
     runningOids.value = next
   } catch {
     // 查不动就当"都没在流程中"（并把 oid 放回待查）：真正的拦截在发起那一步，
     // 不该因为一次查询失败就把候选全清空
-    todo.forEach((oid) => runningChecked.delete(oid))
+    todo.forEach((c) => runningChecked.delete(c.oid))
   }
 }
 
@@ -722,7 +788,7 @@ async function addPicked() {
       )
       return
     }
-    const check = sameProcessingBucket([...entities.value, resolved])
+    const check = batchCheck([...entities.value, resolved])
     if (!check.ok) {
       message.warning(check.reason)
       return
@@ -736,14 +802,46 @@ async function addPicked() {
 }
 
 /** 移除一个对象：只剩一条时不给移除（发起总得带上至少一个业务对象） */
-function removeEntity(index) {
+function removeEntity(record) {
   if (entities.value.length <= 1) {
     message.warning('至少保留一个业务对象')
     return
   }
-  entities.value = entities.value.filter((_, i) => i !== index)
+  // 按 oid 移除（不能按表格行号：折叠组收起来后，可见行下标与清单下标对不上）
+  const oid = record?.oid || record?.entityOid
+  entities.value = oid
+    ? entities.value.filter((e) => (e.oid || e.entityOid) !== oid)
+    : entities.value.slice(0, -1)
   // 移除后它要能重新出现在候选里
   rebuildOptions()
+}
+
+/**
+ * 同批判定：默认「同类型组 + 同状态」（见 utils/processEntities）。
+ *
+ * <p>类型按组比：结构件与其数模 / 图纸本就同组（{@code processingTypeGroup}），
+ * 普通入口（如从三维数模行发起）加进结构件也不会再被拦。
+ *
+ * <p>结构评审还把这道闸整段放开（allowMixedEntityTypes）：这时只校验生命周期状态 ——
+ * 装配体反查出的 Part 可能带别的类型，否则"Part + 数模一起评审"永远发不出去。
+ */
+function batchCheck(list) {
+  if (!props.allowMixedEntityTypes) return sameProcessingBucket(list)
+  const rows = (list || []).filter(Boolean)
+  if (rows.length <= 1) return { ok: true }
+  const head = rows[0]
+  for (const row of rows.slice(1)) {
+    const verdict = sameStatus(head, row)
+    if (verdict.known && !verdict.same) {
+      return {
+        ok: false,
+        reason: '同一道审批要求对象状态一致：'
+          + `「${row.code || row.name || '该对象'}」当前「${statusLabelOf(row) || '未知'}」`
+          + `与本批的「${statusLabelOf(head) || statusKeyOf(head)}」不一致`,
+      }
+    }
+  }
+  return { ok: true }
 }
 
 watch(() => props.visible, (open) => {
@@ -753,6 +851,8 @@ watch(() => props.visible, (open) => {
     ? props.initialEntities
     : (props.business ? [props.business] : [])
   entities.value = initial.map((e) => ({ ...e }))
+  // 折叠分组每次打开都回到收起态（上一轮展开过的，下次仍先看要审的对象）
+  foldCollapsed.value = true
   resetPicker()
   // 向导步数不跨次残留：下次打开一律从第 1 步开始
   step.value = 0
@@ -881,7 +981,7 @@ async function loadStartForm() {
 }
 
 /**
- * 底部「下一步 / 发起」：复检"同类型 + 同状态"，过了才前进 ——
+ * 底部「下一步 / 发起」：复检"同类型组 + 同状态"，过了才前进 ——
  * 有申请单 → 进第 2 步；没有 → 直接发起。
  *
  * <p>复检的必要性：候选虽已过滤，清单里仍可能混进历史数据或中途变过状态的对象。
@@ -892,7 +992,7 @@ async function advance() {
   if (!resolved?.startable || !resolved.processTemplate || !business) {
     return
   }
-  const bucket = sameProcessingBucket(entities.value)
+  const bucket = batchCheck(entities.value)
   if (!bucket.ok) {
     message.warning(bucket.reason)
     return
@@ -1132,6 +1232,15 @@ function close() {
   font-size: 12px;
   color: #ff4d4f;
 }
+
+/* 折叠分组的开关：放在清单下方，收起时只占一行，不打断"要审的对象"的阅读顺序 */
+.sp-fold {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #595959;
+}
+.sp-fold__toggle { color: #1677ff; }
+.sp-fold__caret { display: inline-block; width: 12px; }
 
 /*
   流程信息：两列键值网格。

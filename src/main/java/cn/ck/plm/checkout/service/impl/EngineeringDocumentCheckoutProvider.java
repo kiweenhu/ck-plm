@@ -68,6 +68,7 @@ public class EngineeringDocumentCheckoutProvider implements CheckoutProvider {
     private final LifecycleStatusService lifecycleStatusService;
     private final CKFileMapper ckFileMapper;
     private final CadVisualizationMapper cadVisualizationMapper;
+    private final CheckoutTypeNameResolver typeNameResolver;
 
     public EngineeringDocumentCheckoutProvider(EngineeringDocumentMapper engDocumentMapper,
                                                EngineeringDocumentIterationMapper iterationMapper,
@@ -75,7 +76,8 @@ public class EngineeringDocumentCheckoutProvider implements CheckoutProvider {
                                                EngDocStructureService structureService,
                                                LifecycleStatusService lifecycleStatusService,
                                                CKFileMapper ckFileMapper,
-                                               CadVisualizationMapper cadVisualizationMapper) {
+                                               CadVisualizationMapper cadVisualizationMapper,
+                                               CheckoutTypeNameResolver typeNameResolver) {
         this.engDocumentMapper = engDocumentMapper;
         this.iterationMapper = iterationMapper;
         this.activityMapper = activityMapper;
@@ -83,6 +85,7 @@ public class EngineeringDocumentCheckoutProvider implements CheckoutProvider {
         this.lifecycleStatusService = lifecycleStatusService;
         this.ckFileMapper = ckFileMapper;
         this.cadVisualizationMapper = cadVisualizationMapper;
+        this.typeNameResolver = typeNameResolver;
     }
 
     @Override
@@ -107,7 +110,8 @@ public class EngineeringDocumentCheckoutProvider implements CheckoutProvider {
             vo.setName(doc.getName());
             vo.setCode(doc.getNumber());
             vo.setEntityType(ENTITY_TYPE);
-            vo.setEntityTypeName(ENTITY_TYPE_NAME);
+            vo.setEntityTypeName(typeNameResolver.resolve(
+                    doc.getTypeDefinitionCode(), doc.getTenantOid(), ENTITY_TYPE_NAME));
             vo.setDisplayVersion(iter.getRevision() + "." + iter.getIteration());
             vo.setCheckedOutBy(iter.getCheckedOutBy());
             vo.setCheckedOutComment(iter.getCheckedOutComment());

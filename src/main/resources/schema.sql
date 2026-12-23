@@ -597,6 +597,7 @@ CREATE TABLE IF NOT EXISTS ck_gate (
     name                  VARCHAR(200)  NOT NULL,
     description           VARCHAR(1000),
     stage_key             VARCHAR(50),
+    deadline              DATE,                                  -- 阶段截止日期（产品经理在实例上设置）
     type                  VARCHAR(30),
     process_key           VARCHAR(100),
     decision_options      TEXT,
@@ -622,6 +623,7 @@ CREATE TABLE IF NOT EXISTS ck_gate (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gate_owner ON ck_gate (owner_oid, owner_type, stage_key);
+ALTER TABLE ck_gate ADD COLUMN IF NOT EXISTS deadline DATE;
 
 -- 评审实例
 CREATE TABLE IF NOT EXISTS ck_review (
@@ -632,6 +634,7 @@ CREATE TABLE IF NOT EXISTS ck_review (
     name            VARCHAR(200)  NOT NULL,
     description     VARCHAR(1000),
     stage_key       VARCHAR(50),                 -- → ck_stage.code（2026-10-29 起技术评审直接挂阶段）
+    deadline        DATE,                        -- 截止日期（产品经理在实例上设置）
     gate            VARCHAR(30),                 -- 老数据/兼容：仍可能带 gate（技术门时代写入的）
     type            VARCHAR(30),
     process_key     VARCHAR(100),
@@ -656,6 +659,7 @@ CREATE TABLE IF NOT EXISTS ck_review (
 
 CREATE INDEX IF NOT EXISTS idx_review_owner ON ck_review (owner_oid, owner_type, gate);
 CREATE INDEX IF NOT EXISTS idx_review_stage ON ck_review (owner_oid, owner_type, stage_key);
+ALTER TABLE ck_review ADD COLUMN IF NOT EXISTS deadline DATE;
 
 -- 检查规则实例
 CREATE TABLE IF NOT EXISTS ck_rule (
@@ -1055,7 +1059,10 @@ CREATE TABLE IF NOT EXISTS ck_eng_document (
     updated_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uk_eng_document_number ON ck_eng_document(number);
+-- number 按租户独立生成（各租户都从 ENG-YYYYMM-0001 起），唯一约束必须带租户，
+-- 否则两个租户同时归档会撞号（2026-12-14 实测 ENG-202612-0002 冲突）。同 ck_view 的 (code, tenant_oid) 口径。
+DROP INDEX IF EXISTS uk_eng_document_number;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_eng_document_number_tenant ON ck_eng_document(number, tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_eng_document_type ON ck_eng_document(type_definition_code);
 CREATE INDEX IF NOT EXISTS idx_eng_document_folder ON ck_eng_document(folder_oid);
 
@@ -1328,7 +1335,9 @@ CREATE TABLE IF NOT EXISTS ck_ecad_schematic (
     delete_mark           BOOLEAN      NOT NULL DEFAULT FALSE
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uk_ecad_schematic_number ON ck_ecad_schematic(number);
+-- 同理：ECAD 原理图编号也是按租户独立生成，唯一键带租户
+DROP INDEX IF EXISTS uk_ecad_schematic_number;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ecad_schematic_number_tenant ON ck_ecad_schematic(number, tenant_oid);
 CREATE INDEX IF NOT EXISTS idx_ecadsch_project ON ck_ecad_schematic(project_oid);
 ALTER TABLE ck_ecad_schematic ADD COLUMN IF NOT EXISTS folder_oid CHAR(36);
 ALTER TABLE ck_ecad_schematic ADD COLUMN IF NOT EXISTS thumbnail_ckfile_oid CHAR(36);
@@ -1438,6 +1447,40 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_ecadvispage_order
     ON ck_ecad_visualization_page(visualization_oid, sheet_index);
 CREATE INDEX IF NOT EXISTS idx_ecadvispage_vis
     ON ck_ecad_visualization_page(visualization_oid);
+
+-- ==================== PCB 布局图轻量化（IPC-2581） ====================
+-- 与 ck_cad_visualization / ck_drawing_visualization 同构：挂在工程数据迭代上，
+-- 一次「PCB_LAYOUT 迭代 → IPC-2581 XML」的登记。产物作为独立 ck_file 落在 cad/ 目录，
+-- 复用既有下载、权限与清理通道。
+-- 不复用 ck_ecad_visualization：那张表绑定原理图（schematic_oid + 多页 HTML 子表），
+-- PCB 布局图是 ENG_DOCUMENT 子类型，产物是单个 IPC-2581 XML，语义和结构都不同。
+CREATE TABLE IF NOT EXISTS ck_pcb_visualization (
+    oid                 CHAR(36)    PRIMARY KEY,
+    tenant_oid          CHAR(36),
+    eng_document_oid    CHAR(36)    NOT NULL,
+    iteration_oid       CHAR(36)    NOT NULL,
+    format              VARCHAR(32) NOT NULL DEFAULT 'IPC-2581',
+    file_ckfile_oid     CHAR(36),
+    pdf_ckfile_oid      CHAR(36),
+    file_name           VARCHAR(500),
+    file_size           BIGINT,
+    source_sha1         VARCHAR(40),
+    status              VARCHAR(24) NOT NULL DEFAULT 'SUCCESS',
+    generator_version   VARCHAR(64),
+    error_message       TEXT,
+    creator             VARCHAR(100),
+    created_at          TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater             VARCHAR(100),
+    updated_at          TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 存量升级：PDF-only 预览时可没有 IPC XML；PDF 为 BRD 缩略图源文件（可多页，缩略图取首页）
+ALTER TABLE ck_pcb_visualization ALTER COLUMN file_ckfile_oid DROP NOT NULL;
+ALTER TABLE ck_pcb_visualization ADD COLUMN IF NOT EXISTS pdf_ckfile_oid CHAR(36);
+
+-- 一次迭代只保留一份轻量化文件：重复上传覆盖，不堆历史
+CREATE UNIQUE INDEX IF NOT EXISTS uk_pcbvis_iteration ON ck_pcb_visualization(iteration_oid);
+CREATE INDEX IF NOT EXISTS idx_pcbvis_engdoc ON ck_pcb_visualization(eng_document_oid);
 
 -- ==================== 元器件 ↔ 封装 / 图符 关联表 ====================
 CREATE TABLE IF NOT EXISTS ck_component_footprint_link (

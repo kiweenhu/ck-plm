@@ -7,6 +7,7 @@
 
 package cn.ck.plm.product.controller;
 
+import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.product.dto.TeamMemberVO;
 import cn.ck.plm.product.entity.ProductModel;
@@ -33,6 +34,7 @@ public class ProductModelController {
     private final SoftTypeInstanceService softTypeInstanceService;
     private final ProductTeamVisibility productTeamVisibility;
     private final ProductTeamRoleResolver productTeamRoleResolver;
+    private final OperationActivityRecorder activityRecorder;
 
     /** 能力宿主 code（与 TypeDefinition.rootTypeCode 一致） */
     private static final String HOST = "PRODUCT_MODEL";
@@ -40,11 +42,13 @@ public class ProductModelController {
     public ProductModelController(ProductModelService productModelService,
                                   SoftTypeInstanceService softTypeInstanceService,
                                   ProductTeamVisibility productTeamVisibility,
-                                  ProductTeamRoleResolver productTeamRoleResolver) {
+                                  ProductTeamRoleResolver productTeamRoleResolver,
+                                  OperationActivityRecorder activityRecorder) {
         this.productModelService = productModelService;
         this.softTypeInstanceService = softTypeInstanceService;
         this.productTeamVisibility = productTeamVisibility;
         this.productTeamRoleResolver = productTeamRoleResolver;
+        this.activityRecorder = activityRecorder;
     }
 
     /**
@@ -60,7 +64,9 @@ public class ProductModelController {
             Object typeCode = body.get("typeDefinitionCode");
             SoftTypeInstanceResult result = softTypeInstanceService.createForHost(
                     HOST, typeCode != null ? typeCode.toString() : HOST, body);
-            return ApiResponse.ok((ProductModel) result.getEntity());
+            ProductModel created = (ProductModel) result.getEntity();
+            recordModelOp("创建产品型号", typeCode != null ? typeCode.toString() : HOST, created, null);
+            return ApiResponse.ok(created);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         }
@@ -75,7 +81,10 @@ public class ProductModelController {
         try {
             // 更新编排已收敛到 ProductModelServiceImpl#updateInstance，与统一入口共用同一实现
             Object entity = softTypeInstanceService.updateForHost(HOST, oid, body);
-            return ApiResponse.ok((ProductModel) entity);
+            ProductModel updated = (ProductModel) entity;
+            Object typeCode = body.get("typeDefinitionCode");
+            recordModelOp("更新产品型号", typeCode != null ? typeCode.toString() : HOST, updated, null);
+            return ApiResponse.ok(updated);
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
         } catch (UnsupportedOperationException e) {
@@ -89,7 +98,12 @@ public class ProductModelController {
         if (!productTeamRoleResolver.canManageUnder(oid)) {
             return ApiResponse.fail(403, "仅产品经理可删除产品型号");
         }
-        return ApiResponse.ok(productModelService.delete(oid));
+        Object detail = detailForLog(oid);
+        Boolean deleted = productModelService.delete(oid);
+        if (Boolean.TRUE.equals(deleted)) {
+            recordModelOp("删除产品型号", HOST, detail, oid);
+        }
+        return ApiResponse.ok(deleted);
     }
 
     /** 查询回收站（逻辑删除的产品型号）—— 仅管理员可见（口径同前端：回收站只对租户管理员开放） */
@@ -107,7 +121,11 @@ public class ProductModelController {
         if (!productTeamVisibility.isAdmin()) {
             return ApiResponse.fail(403, "回收站仅租户管理员可操作");
         }
-        return ApiResponse.ok(productModelService.restore(oid));
+        Boolean restored = productModelService.restore(oid);
+        if (Boolean.TRUE.equals(restored)) {
+            recordModelOp("恢复产品型号", HOST, detailForLog(oid), oid);
+        }
+        return ApiResponse.ok(restored);
     }
 
     /** 查询产品型号详情 */
@@ -172,6 +190,7 @@ public class ProductModelController {
         }
         try {
             productModelService.addTeamMember(oid, body.get("userId"), body.get("roleName"));
+            recordModelOp("添加产品型号团队成员", HOST, detailForLog(oid), oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
@@ -187,9 +206,27 @@ public class ProductModelController {
         }
         try {
             productModelService.removeTeamMember(oid, userId);
+            recordModelOp("移除产品型号团队成员", HOST, detailForLog(oid), oid);
             return ApiResponse.ok();
         } catch (IllegalArgumentException e) {
             return ApiResponse.fail(400, e.getMessage());
+        }
+    }
+
+    /** 记录一次产品型号操作日志 */
+    private void recordModelOp(String action, String typeCode, Object entity, String fallbackOid) {
+        String effectiveType = typeCode != null ? typeCode : HOST;
+        activityRecorder.record(action,
+                activityRecorder.targetNameOf(entity, fallbackOid),
+                activityRecorder.resolveTypeName(effectiveType, "产品型号"),
+                "/product");
+    }
+
+    private Object detailForLog(String oid) {
+        try {
+            return softTypeInstanceService.getForHost(HOST, oid, null);
+        } catch (Exception e) {
+            return null;
         }
     }
 }

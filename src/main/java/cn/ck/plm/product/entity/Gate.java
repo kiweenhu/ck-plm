@@ -30,6 +30,9 @@ public class Gate extends WithoutVersionEntity implements TenantEntity {
     /** 所属研发阶段 code（↔ ck_stage.code） */
     private String stageKey;
 
+    /** 阶段截止日期（Deadline）：实例化后由产品经理设置；设置后自动计算本阶段交付件的 dueDate */
+    private java.time.LocalDate deadline;
+
     /** 门类型（TECHNICAL / DECISION…） */
     private String type;
 
@@ -113,6 +116,9 @@ public class Gate extends WithoutVersionEntity implements TenantEntity {
 
     public String getStageKey() { return stageKey; }
     public void setStageKey(String stageKey) { this.stageKey = stageKey; }
+
+    public java.time.LocalDate getDeadline() { return deadline; }
+    public void setDeadline(java.time.LocalDate deadline) { this.deadline = deadline; }
 
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }

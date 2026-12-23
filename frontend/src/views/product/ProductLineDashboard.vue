@@ -141,6 +141,21 @@
            相关变量名（stageView 的 docs 值）保留，改显示名不牵动内部标识 -->
       <a-tabs v-model:activeKey="stageView" size="small" class="pl-stage-view">
         <!--
+          页签口径（页签右端，随页签变化）：物料清单 / 产品数模按整机汇总，不吃页头的「阶段范围」；
+          其余页签按当前阶段过滤。放在这里而不是页头 —— 页头空间有限，且这句话只对"当前页签"成立，
+          切页签就该跟着变；否则用户切了阶段、清单纹丝不动，会以为筛选坏了。
+        -->
+        <template #rightExtra>
+          <a-tooltip :title="stageScopeHint">
+            <span class="pl-stage-scope-hint">
+              <InfoCircleOutlined />
+              {{ stageAgnostic
+                ? '本页不分阶段 · 按整机汇总'
+                : `按「${activeStageDef?.title || '当前阶段'}」过滤` }}
+            </span>
+          </a-tooltip>
+        </template>
+        <!--
           物料清单：该系列 / 型号下的所有零件，一行一个零件（最新大版本的最新小版本）。
           刻意不按阶段 / 文件夹过滤 —— 同一颗料可能跨多个阶段使用，按阶段切只会让它在
           几个页签里重复出现。
@@ -154,6 +169,7 @@
             <div class="pl-bom-materials-bar">
               <span class="pl-bom-materials-hint">
                 本{{ line?.nodeType === 'PRODUCT_MODEL' ? '型号' : '产品' }}下同名 Part 及其 BOM 全部子/孙物料的最新版本，不区分阶段与文件夹
+                <em class="pl-bom-materials-tip">结构件的评审请到「产品数模」页签发起（与数模一起评审）</em>
               </span>
               <span class="pl-bom-materials-count">共 {{ bomMaterials.length }} 个零件</span>
             </div>
@@ -256,7 +272,10 @@
                         <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
                         <a-menu-divider />
                         <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
-                        <a-menu-item v-if="!record.checkedOut" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
+                        <!-- 结构件不单独发起流程：结构评审必须与三维数模一起发起，
+                             统一入口在「产品数模」页签的数模行「启动结构评审」（2026-12-13 用户要求）。
+                             其余 Part 子类型（电子元器件 / PCBA / 电气件…）保持原入口，不受此限。 -->
+                        <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
                         <!-- 通用件认定统计启用时，适用类型的结构件可发起认定并升级为通用件 -->
                         <a-menu-item v-if="!record.checkedOut && canUpgradeToGenPart(record)" key="upgradeToGen">
                           <RocketOutlined /> 升级为通用件
@@ -290,14 +309,15 @@
                 <a-tooltip v-if="!cadViewerAvailable" title="未部署三维转换器 CK-CADForge，只能下载源文件">
                   <a-tag color="default" style="margin-right:8px">三维预览不可用</a-tag>
                 </a-tooltip>
-                共 {{ cadModels.length }} 份数模
+                共 {{ filteredCadModels.length }} 份数模<template v-if="cadCheckoutFilter !== 'all'">（全部 {{ cadModels.length }} 份）</template>
               </span>
             </div>
             <DataTable
               scroll-x="max-content"
               :columns="cadModelColumns"
-              :data-source="cadModels"
+              :data-source="filteredCadModels"
               :loading="cadModelsLoading"
+              :empty-text="cadEmptyText"
               :pagination="{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 份数模` }"
               :row-selection="cadRowSelection"
               row-key="sourceCkfileOid"
@@ -306,6 +326,16 @@
               :search-fields="['engDocNumber', 'engDocName', 'cadName', 'fileName']"
             >
               <template #toolbar>
+                <!-- 按检出人过滤：数模一多，最常问的是"哪几份在我手里 / 被谁占着" ——
+                     判定口径与行上的检出角标、「取消检出」按钮同一份（checkedOutBy = 账号） -->
+                <span class="pl-cad-filter-label">检出人</span>
+                <a-select
+                  v-model:value="cadCheckoutFilter"
+                  :options="cadCheckoutFilterOptions"
+                  size="small"
+                  style="width:120px;margin-right:8px"
+                  title="按检出人筛选"
+                />
                 <!--
                   批量入口：与 MCAD 集成后一次会新增几十份数模，逐个点操作菜单再点"生成预览"
                   是纯体力活。选中行后这里直接入队，结果在弹窗里分类回显。
@@ -348,7 +378,7 @@
                   <div
                     class="pl-cad-thumb-wrap"
                     :class="{ 'is-clickable': canOpenCadView(record) }"
-                    :title="canOpenCadView(record) ? '三维浏览' : (record.thumbnailCkfileOid ? '' : '尚未生成缩略图')"
+                    :title="canOpenCadView(record) ? '三维浏览' : (record.thumbnailCkfileOid ? '' : (record.status ? cadStatusMeta(record).tip : '尚未生成缩略图'))"
                     @click="onCadThumbClick(record)"
                   >
                     <a-image
@@ -377,6 +407,13 @@
                   <div>{{ record.engDocNumber || '—' }}</div>
                   <div v-if="record.engDocName" class="pl-cad-sub">{{ record.engDocName }}</div>
                 </template>
+                <template v-else-if="column.key === 'docType'">
+                  <!-- 类型显示中文名（typeDefinitionName），缺名时退回 code —— 不让一列空着 -->
+                  <a-tag v-if="record.typeDefinitionName || record.typeDefinitionCode" color="purple" size="small">
+                    {{ record.typeDefinitionName || record.typeDefinitionCode }}
+                  </a-tag>
+                  <span v-else class="pl-cad-sub">—</span>
+                </template>
                 <template v-else-if="column.key === 'file'">
                   <div class="pl-cad-file">
                     <a-tag :color="cadFormatColor(record.fileName)">{{ cadFormatLabel(record.fileName) }}</a-tag>
@@ -388,8 +425,10 @@
                       @click="openCadDetail(record)"
                     >{{ record.fileName }}</a>
                     <span v-else :title="record.fileName">{{ record.fileName }}</span>
+                    <!-- 文件大小跟在文件名后面（原先单占一行，白把每行撑成两行高）：
+                         它是"这个文件多大"的补充说明，读文件名时顺带看到即可 -->
+                    <span v-if="record.fileSize" class="pl-cad-size">· {{ formatSize(record.fileSize) }}</span>
                   </div>
-                  <div class="pl-cad-sub">{{ formatSize(record.fileSize) }}</div>
                 </template>
                 <template v-else-if="column.key === 'checkout'">
                   <a-tooltip :title="record.checkedOut ? `已检出: ${record.checkedOutBy || '-'}${record.checkedOutComment ? ' · ' + record.checkedOutComment : ''}` : '已检入'" placement="top">
@@ -397,28 +436,6 @@
                       {{ cadLifecycleLabel(record.iterationStatus) }}
                     </a-tag>
                   </a-tooltip>
-                </template>
-                <template v-else-if="column.key === 'status'">
-                  <a-tooltip :title="cadStatusMeta(record).tip || undefined">
-                    <a-tag :color="cadStatusMeta(record).color">{{ cadStatusMeta(record).text }}</a-tag>
-                  </a-tooltip>
-                  <!--
-                    转换中把"在干什么"也说出来：只有百分比时，卡在 85% 的用户
-                    完全不知道是在压缩模型还是在渲染缩略图，只能猜。
-                    QUEUED 没有百分比，画一条不确定进度条而不是 0% 的死条。
-                  -->
-                  <div
-                    v-if="record.status === 'RUNNING' || record.status === 'QUEUED'"
-                    class="pl-cad-progress"
-                  >
-                    <a-progress
-                      :percent="record.status === 'RUNNING' ? (record.progress ?? 0) : 0"
-                      :show-info="false"
-                      size="small"
-                      status="active"
-                    />
-                    <div class="pl-cad-sub" :title="cadProgressText(record)">{{ cadProgressText(record) }}</div>
-                  </div>
                 </template>
                 <template v-else-if="column.key === 'model'">
                   <template v-if="record.status === 'SUCCESS'">
@@ -729,11 +746,11 @@
                         <template v-if="column.key === 'thumb'">
                           <!-- 没有缩略图时给同尺寸占位，行高与列宽不跳 -->
                           <!-- 原理图缩略图即 Design View 入口：点开是检入时导出的矢量设计 HTML -->
-                          <a-tooltip :title="record.ecadSchematicOid ? '浏览 Design View（矢量设计图）' : ''">
+                          <a-tooltip :title="record.ecadSchematicOid ? '浏览 Design View（矢量设计图）' : (canOpenPcbView(record) ? '浏览 PCB 布局图（IPC-2581）' : '')">
                             <div
                               class="pl-doc-thumb-wrap"
-                              :class="{ 'is-link': !!record.ecadSchematicOid }"
-                              @click="onSchematicThumbClick(record)"
+                              :class="{ 'is-link': !!record.ecadSchematicOid || canOpenPcbView(record) }"
+                              @click="onDocThumbClick(record)"
                             >
                               <a-image
                                 v-if="record.thumbnailCkfileOid"
@@ -802,7 +819,8 @@
                                 <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
                                 <a-menu-divider />
                                 <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
-                                <a-menu-item v-if="!record.checkedOut" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
+                                <!-- 结构件不单独发起流程：统一入口在「产品数模」页签；其余 Part 子类型照旧（2026-12-13） -->
+                                <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
                                 <a-menu-divider />
                                 <a-menu-item v-if="!record.checkedOut" key="delete" danger><DeleteOutlined /> 删除</a-menu-item>
                               </a-menu>
@@ -864,6 +882,7 @@
                   :loading="instancesLoading"
                   :stage-names="stageNames"
                   :permissions="instances.permissions"
+                  :target-launch-date="targetLaunchDate"
                   :gate-check="gateCheckMap"
                   @start-process="openGateProcess"
                   @open-process="openProcessInstance"
@@ -885,6 +904,7 @@
                   :loading="instancesLoading"
                   :stage-names="stageNames"
                   :permissions="instances.permissions"
+                  :target-launch-date="targetLaunchDate"
                   @start-process="openGateProcess"
                   @open-process="openProcessInstance"
                   @tailor="onTailor"
@@ -1498,6 +1518,9 @@
       :process-key="startProcessKey"
       :preset="startProcessPreset"
       :title="startProcessTitle"
+      :fold-group-key="startProcessFoldGroupKey"
+      :fold-group-label="'其他数模'"
+      :allow-mixed-entity-types="startProcessAllowMixedTypes"
       @success="onProcessStarted"
     />
 
@@ -1517,7 +1540,7 @@
       :body-style="{ padding: '12px 16px', height: '560px' }"
       destroy-on-close
     >
-      <a-tabs v-model:activeKey="cadDetailTab" size="small" style="height:100%">
+      <a-tabs v-model:activeKey="cadDetailTab" size="small" class="cad-detail-tabs">
         <a-tab-pane key="tree" tab="装配树">
           <div style="height:100%;overflow:auto">
             <a-spin v-if="structureLoading" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center" />
@@ -1531,7 +1554,7 @@
             <a-spin v-if="cadDetailLoading" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center" />
             <a-alert v-else-if="cadDetailError" type="warning" show-icon :message="cadDetailError" />
             <a-descriptions v-else size="small" :column="2" bordered>
-              <a-descriptions-item label="工程数据">{{ cadDetailDoc?.code || cadDetailRecord?.engDocNumber || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="编码">{{ cadDetailDoc?.code || cadDetailRecord?.engDocNumber || '-' }}</a-descriptions-item>
               <a-descriptions-item label="名称">{{ cadDetailDoc?.name || cadDetailRecord?.engDocName || '-' }}</a-descriptions-item>
               <a-descriptions-item label="类型">{{ cadDetailDoc?.typeDefinitionName || cadDetailRecord?.cadType || '-' }}</a-descriptions-item>
               <a-descriptions-item label="版本">{{ cadDetailDoc?.displayVersion || cadDetailRecord?.iterationVersion || '-' }}</a-descriptions-item>
@@ -1539,7 +1562,7 @@
               <a-descriptions-item label="文件大小">{{ formatSize(cadDetailRecord?.fileSize) }}</a-descriptions-item>
               <a-descriptions-item label="生命周期">
                 <a-tag :color="statusColor(cadDetailDoc?.statusCode || cadDetailRecord?.iterationStatus)" size="small">
-                  {{ cadDetailDoc?.statusName || cadDetailDoc?.statusCode || cadDetailRecord?.iterationStatus || '-' }}
+                  {{ cadDetailDoc?.statusName || cadLifecycleLabel(cadDetailDoc?.statusCode || cadDetailRecord?.iterationStatus) }}
                 </a-tag>
               </a-descriptions-item>
               <a-descriptions-item label="检出状态">
@@ -1625,6 +1648,7 @@ import { getProductLine, getProductLineChildren, getProductLineStats, getFolderT
         getBomMaterials, getContainerCadModels, convertCadModel, retryCadVisualization, convertCadBatch,
         getCadViewerAvailable, ckFileStreamUrl, createSoftTypeInstance, getCKFile, downloadContainerCadModels,
         getGenPartThresholdConfig, checkGenPartEligibility, getProcessTemplate,
+        getEngDocPartLinks, getEntityByCode,
         getTargetCost, getTargetLaunchDate } from '@/api'
 import { useUserStore } from '@/stores/user'
 import FolderTreeNode from './FolderTreeNode.vue'
@@ -1786,11 +1810,15 @@ const cadModelColumns = [
   // 缩略图放最前：用户扫列表时先认形状，再看编码/版本 —— 和文件管理器一个道理
   { title: '', key: 'thumb', width: 72 },
   { title: '工程数据', key: 'doc', width: 240, ellipsis: true },
+  // 类型取工程数据的真实软类型（type_definition_code 的中文名，如「三维数模」）：
+  // 数模列表里还有二维图纸 / 工程图等子类型，光看文件名分不出来
+  { title: '类型', key: 'docType', width: 110 },
   { title: '数模文件', key: 'file', ellipsis: true },
   { title: '版本', dataIndex: 'iterationVersion', key: 'version', width: 80 },
   // 生命周期状态（挂在工程数据迭代上）；检出信息仍保留在单元格悬停提示里
   { title: '生命周期状态', key: 'checkout', width: 130 },
-  { title: '轻量化状态', key: 'status', width: 130 },
+  // 轻量化状态不再单列：缩略图本身就是"已生成"的可视证据（没生成才给占位图），
+  // 转换中/失败仍可从行菜单的「重新转换」与缩略图占位看出来
   { title: '模型信息', key: 'model', width: 150 },
   { title: '操作', key: 'action', width: 150 },
 ]
@@ -1893,13 +1921,6 @@ function cadStatusMeta(record) {
   }
 }
 
-/** 列表里的进度文案：阶段名优先，百分比作为补充；两者都没有就退回状态词 */
-function cadProgressText(record) {
-  if (record?.status === 'QUEUED') return '排队中'
-  const stage = record?.stage || '转换中'
-  return record?.progress != null ? `${stage} · ${record.progress}%` : stage
-}
-
 /** 扩展名标签：STEP / IGES 同族但不同工具导出，颜色区分一眼可辨 */
 function cadFormatLabel(fileName) {
   const name = String(fileName || '')
@@ -1984,6 +2005,49 @@ const cadRowSelection = computed(() => ({
     disabled: !record?.iterationOid || !record?.sourceCkfileOid
   })
 }))
+
+/**
+ * 数模列表按检出人过滤（全部 / 我检出的 / 别人检出的）。
+ *
+ * <p>为什么需要：数模一多，"哪几份在我手里、哪几份被别人占着"就是检入 / 取消检出前
+ * 最常问的问题 —— 靠翻列表找橙色锁角标太费眼。检出是独占锁，这两种情况正好把
+ * 「已检出」的行分成两半，未检出的只属于「全部」。
+ *
+ * <p>判定口径与行上的检出角标、{@code canUndoCheckout} 同一份：{@code checkedOutBy}
+ * 比当前用户。后端存的是账号（如 Roney.Liu）；显示名 / 用户 oid 一并认，
+ * 免得换一种写法入库后「我检出的」永远是空列表。
+ */
+const cadCheckoutFilter = ref('all')
+const cadCheckoutFilterOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'mine', label: '我检出的' },
+  { value: 'others', label: '别人检出的' },
+]
+/** 当前用户的身份标识（任一命中即视为"我"） */
+const myCheckoutIdentities = computed(
+  () => [userStore.username, userStore.displayName, userStore.oid].filter(Boolean),
+)
+function isMyCheckout(record) {
+  return !!record?.checkedOut && myCheckoutIdentities.value.includes(record.checkedOutBy)
+}
+/** 表格实际展示的行；「全部」时是原数组（不复制，翻页/轮询刷新都跟着走） */
+const filteredCadModels = computed(() => {
+  if (cadCheckoutFilter.value === 'all') return cadModels.value
+  const mine = cadCheckoutFilter.value === 'mine'
+  return cadModels.value.filter((m) => (mine ? isMyCheckout(m) : !!m?.checkedOut && !isMyCheckout(m)))
+})
+// 过滤只改变"看见哪些"：勾选里若留着被滤掉的行，批量生成预览会作用到看不见的对象上
+watch(cadCheckoutFilter, () => {
+  cadSelectedKeys.value = []
+  cadSelectedRows.value = []
+})
+
+/** 空态文案：筛选把列表清空时要说清"是筛掉的"，别让人以为这个产品没有数模 */
+const cadEmptyText = computed(() => {
+  if (cadCheckoutFilter.value === 'mine') return '没有我检出的数模'
+  if (cadCheckoutFilter.value === 'others') return '没有被别人检出的数模'
+  return '暂无数据'
+})
 
 const cadBatchSubmitting = ref(false)
 const cadBatchResultVisible = ref(false)
@@ -2188,49 +2252,103 @@ async function openCadStartProcess(record) {
   }
   const head = {
     ...asEngDoc(record),
-    typeDefinitionCode: 'ENG_DOCUMENT',
-    typeDefinitionName: '工程数据',
+    // 用真实软类型（THREE_D / SCHEMATIC…），否则业务配置里按 THREE_D 配的流程永远匹配不上
+    typeDefinitionCode: record.typeDefinitionCode || 'ENG_DOCUMENT',
+    typeDefinitionName: record.typeDefinitionName || '工程数据',
     statusCode: record.iterationStatus || record.statusCode,
-    statusName: record.iterationStatusName,
+    // 状态名：数模行只有 code（DRAFT…），清单里的零件行给的是中文名（草稿）；
+    // 不补的话弹框里同一列会一半英文一半中文
+    statusName: record.iterationStatusName || cadLifecycleLabel(record.iterationStatus),
     lifecycleTemplateIterationOid: record.lifecycleTemplateIterationOid || null,
   }
 
   const extraEntities = []
+  const cadNodes = [record]
+  const otherCads = []
+  const loadingKey = 'cadProcessMembers'
   if (isAssemblyCad(record) && record.iterationOid) {
-    const loadingKey = 'cadProcessMembers'
-    message.loading({ content: '正在加载装配子件...', key: loadingKey, duration: 0 })
+    message.loading({ content: '正在加载装配结构与对应零组件...', key: loadingKey, duration: 0 })
     try {
       const res = await getEngDocMemberTree(record.iterationOid, 10)
       const descendants = flattenCadMembers(res?.data || null)
         .filter((n) => n?.engDocOid && n.engDocOid !== record.engDocOid)
-      const unique = [...new Map(descendants.map((n) => [n.engDocOid, n])).values()]
-      const details = await Promise.all(unique.map(async (node) => {
-        try {
-          const detail = await getEngineeringDocument(node.engDocOid)
-          const data = detail?.code === 200 ? (detail.data || detail) : null
-          return {
-            oid: node.engDocOid,
-            code: data?.code || node.code,
-            name: data?.name || node.cadName || node.name || node.fileName,
-            typeDefinitionCode: 'ENG_DOCUMENT',
-            typeDefinitionName: '工程数据',
-            statusCode: data?.statusCode,
-            statusName: data?.statusName,
-            lifecycleTemplateIterationOid: data?.lifecycleTemplateIterationOid || null,
-          }
-        } catch {
-          return null
-        }
-      }))
-      extraEntities.push(...details.filter(Boolean))
+      otherCads.push(...new Map(descendants.map((n) => [n.engDocOid, n])).values())
+      cadNodes.push(...otherCads)
     } catch {
       message.warning('装配子件加载失败，仅发起当前装配体')
     } finally {
       message.destroy(loadingKey)
     }
+  } else if (record.engDocOid) {
+    message.loading({ content: '正在加载对应零组件...', key: loadingKey, duration: 0 })
+  }
+
+  try {
+    // ① 数模 → 对应的 Part（结构评审要审的是零组件，数模只是它的三维表达）。
+    //    每个工程数据经 ck_eng_doc_part_link 反查；反查不到的（历史迭代已失效）跳过，不阻塞发起。
+    const linksPerNode = await Promise.all(cadNodes.map(async (n) => {
+      try {
+        const links = await getEngDocPartLinks({ engDocumentOid: n.engDocOid })
+        return Array.isArray(links?.data) ? links.data : []
+      } catch {
+        return []
+      }
+    }))
+    const partOids = [...new Set(
+      linksPerNode.flat().map((l) => l?.partOid).filter(Boolean),
+    )]
+    const parts = await Promise.all(partOids.map(async (partOid) => {
+      try {
+        const detail = await getEntityByCode('PART', partOid)
+        const data = detail?.code === 200 ? (detail.data || null) : null
+        if (!data) return null
+        return {
+          oid: partOid,
+          code: data.number || data.code,
+          name: data.name,
+          typeDefinitionCode: data.typeDefinitionCode || 'PART',
+          typeDefinitionName: data.typeDefinitionName || data.typeDefinitionCode || '零组件',
+          statusCode: data.statusCode,
+          statusName: data.statusName,
+          lifecycleTemplateIterationOid: data.lifecycleTemplateIterationOid || null,
+          // 弹框里按这个标记分组；Part 不折叠
+          _entityGroup: 'part',
+        }
+      } catch {
+        return null
+      }
+    }))
+    extraEntities.push(...parts.filter(Boolean))
+
+    // ② 其他数模：仍作为评审对象一起提交，但清单里默认折叠，先给要审的 Part 让位
+    const details = await Promise.all(otherCads.map(async (node) => {
+      try {
+        const detail = await getEngineeringDocument(node.engDocOid)
+        const data = detail?.code === 200 ? (detail.data || detail) : null
+        return {
+          oid: node.engDocOid,
+          code: data?.code || node.code,
+          name: data?.name || node.cadName || node.name || node.fileName,
+          typeDefinitionCode: data?.typeDefinitionCode || node.typeDefinitionCode || 'ENG_DOCUMENT',
+          typeDefinitionName: data?.typeDefinitionName || '工程数据',
+          statusCode: data?.statusCode,
+          statusName: data?.statusName,
+          lifecycleTemplateIterationOid: data?.lifecycleTemplateIterationOid || null,
+          _entityGroup: 'otherCad',
+        }
+      } catch {
+        return null
+      }
+    }))
+    extraEntities.push(...details.filter(Boolean))
+  } finally {
+    message.destroy(loadingKey)
   }
 
   openStartProcess(head, extraEntities, '启动结构评审')
+  // 结构评审：Part 与数模本就不同类（只校验状态），"其他数模"收成一组默认折叠
+  startProcessFoldGroupKey.value = 'otherCad'
+  startProcessAllowMixedTypes.value = true
 }
 
 // ---- 三维浏览：跳独立页面 ----
@@ -2374,6 +2492,39 @@ function onSchematicThumbClick(record) {
       imageOid: record.thumbnailCkfileOid || undefined
     }
   })
+}
+
+/**
+ * PCB 布局图行是否可进 IPC-2581 在线浏览。
+ *
+ * <p>PCB_LAYOUT 工程数据的 oid 本身就是 IPC-2581 轻量化接口的查询键，
+ * 不需要后端像原理图那样再反查一个 ECAD oid。
+ */
+function canOpenPcbView(record) {
+  return record?.entityType === 'ENG_DOCUMENT' && record?.typeDefinitionCode === 'PCB_LAYOUT'
+}
+
+/** 点 PCB 布局图缩略图进 IPC-2581 在线浏览（与 PartDetail「PCBA 布局图」同一入口） */
+function onPcbThumbClick(record) {
+  if (!canOpenPcbView(record)) return
+  router.push({
+    name: 'PcbViewer',
+    params: { engDocumentOid: record.oid },
+    query: {
+      code: record.code || undefined,
+      title: record.name || undefined,
+      version: record.displayVersion || undefined,
+    },
+  })
+}
+
+/** 研发资料列表缩略图统一入口：原理图走 Design View，PCB 布局图走 IPC-2581 浏览，其余不动作 */
+function onDocThumbClick(record) {
+  if (record?.ecadSchematicOid) {
+    onSchematicThumbClick(record)
+    return
+  }
+  onPcbThumbClick(record)
 }
 
 // ---- 新建工程数据（ENG_DOCUMENT）----
@@ -2647,6 +2798,19 @@ async function loadInstances() {
 
 /** 当前阶段的定义（单卡片展示的就是它） */
 const activeStageDef = computed(() => stageDefs.value.find(s => s.oid === activeStage.value) || null)
+
+/**
+ * 不随阶段过滤的页签 —— 物料清单（一颗料跨多阶段复用）与产品数模（一份数模贯穿多阶段）
+ * 都按整机汇总，换阶段不重查。其余页签（研发资料 / 交付件 / 阶段门 / 检查规则）跟 activeStage 走。
+ *
+ * <p>为什么要有这个判断：页头的「阶段范围」对两种页签都显示，但只有后者吃它 ——
+ * 不写清楚，用户切了阶段看不到任何变化，只会认为筛选坏了。
+ */
+const STAGE_AGNOSTIC_VIEWS = ['bom', 'cad']
+const stageAgnostic = computed(() => STAGE_AGNOSTIC_VIEWS.includes(stageView.value))
+const stageScopeHint = computed(() => (stageAgnostic.value
+  ? '物料清单 / 产品数模按整个系列（或型号）汇总：同一颗料、同一份数模往往跨多个阶段使用，按阶段切只会让它们重复出现。只有研发资料 / 交付件 / 阶段门 / 检查规则随「阶段范围」过滤。'
+  : '当前页签随页头的「阶段范围」过滤；物料清单与产品数模不受它影响。'))
 
 /**
  * 按阶段 code 分组的门实例 —— 只收决策门。
@@ -3670,10 +3834,9 @@ async function confirmDelete() {
     if (res.code === 200) {
       message.success(isLatest ? '已删除最新小版本' : '已删除')
       deleteModalVisible.value = false
-      if (selectedFolder.value) {
-        if (isPart) loadParts(selectedFolder.value.oid)
-        loadDocuments(selectedFolder.value.oid)
-      }
+      // 物料清单 / 产品数模按容器聚合且各带缓存，只刷「当前文件夹」会让页签列表纹丝不动。
+      // 统一走 refreshObjectLists：当前页签 force 重取，其它页签作废缓存（2026-12-14 删除/移动不刷新修复）
+      refreshObjectLists()
     } else {
       message.error(res.message || '删除失败')
     }
@@ -3743,10 +3906,9 @@ async function confirmRename() {
     if (res.code === 200) {
       message.success('重命名成功')
       renameModalVisible.value = false
-      if (selectedFolder.value) {
-        if (isPart) loadParts(selectedFolder.value.oid)
-        loadDocuments(selectedFolder.value.oid)
-      }
+      // 物料清单 / 产品数模按容器聚合且各带缓存，只刷「当前文件夹」会让页签列表纹丝不动。
+      // 统一走 refreshObjectLists：当前页签 force 重取，其它页签作废缓存（2026-12-14 删除/移动不刷新修复）
+      refreshObjectLists()
     } else {
       message.error(res.message || '重命名失败')
     }
@@ -3814,19 +3976,27 @@ async function confirmSaveAs() {
   }
 }
 
-/** 生命周期状态颜色（补齐工程数据 STANDARD 模板的 DRAFT / WORKING / PUBLISHED） */
+/** 生命周期状态颜色（补齐工程数据 STANDARD 模板的 DRAFT / REVIEWING / PUBLISHED） */
 function statusColor(code) {
   const map = {
-    DRAFT: 'default', INWORK: 'processing', WORKING: 'processing', REVIEW: 'warning',
+    DRAFT: 'default', INWORK: 'processing', WORKING: 'processing',
+    REVIEWING: 'warning', REVIEW: 'warning',
     APPROVED: 'success', PUBLISHED: 'success', RELEASED: 'blue', OBSOLETE: 'error',
   }
   return map[code] || 'default'
 }
 
-/** 生命周期状态显示名：列表行只给 code，这里按工程数据 STANDARD 模板补中文 */
+/**
+ * 生命周期状态显示名：列表行只给 code（{@code iterationStatus}），这里翻成中文。
+ *
+ * <p>口径以行业包 `lifecycles.json` 的 STANDARD 模板为准：DRAFT 草稿 / REVIEWING 评审中 /
+ * PUBLISHED 已发布。旧模板用过 WORKING、REVIEW 等编码，保留下映射以免历史数据回退成 code ——
+ * 列表里出现一行英文 REVIEWING，读的人先得猜它是什么意思。
+ */
 function cadLifecycleLabel(code) {
   const map = {
-    DRAFT: '草稿', INWORK: '工作中', WORKING: '工作中', REVIEW: '评审中',
+    DRAFT: '草稿', INWORK: '工作中', WORKING: '工作中',
+    REVIEWING: '评审中', REVIEW: '评审中',
     APPROVED: '已批准', PUBLISHED: '已发布', RELEASED: '已发布', OBSOLETE: '已废弃',
   }
   return map[code] || code || '-'
@@ -3932,6 +4102,16 @@ const startProcessTitle = ref('发起流程')
  */
 const startProcessKey = ref('')
 /**
+ * 折叠分组的实体标记：结构评审把"其他数模"标成 `otherCad`，弹框里收成一组默认折叠。
+ * 普通入口置空 —— 清单就是清单，不做分组。
+ */
+const startProcessFoldGroupKey = ref('')
+/**
+ * 是否允许同批不同类：只有结构评审为 true（Part 与数模本来就是两类对象，
+ * 但仍要求生命周期状态一致）。普通入口保持"同类型 + 同状态"的默认口径。
+ */
+const startProcessAllowMixedTypes = ref(false)
+/**
  * 申请单预设值（阶段门 / 评审行专用）：`{ reviewTemplate, stage, gate }`。
  *
  * <p>从 TR1 行点「发起」时，"评哪场、哪个阶段、哪道门"其实在行上就已经定了，
@@ -4021,6 +4201,9 @@ function openStartProcess(record, extraEntities = [], title = '发起流程') {
   // 普通入口：清掉上一个门/评审行留下的直传 key 与申请单预设，走回"按类型 + 状态解析"
   startProcessKey.value = ''
   startProcessPreset.value = null
+  // 分组 / 混批只属于结构评审入口，普通入口一律清掉，避免上一次的状态串到这一次
+  startProcessFoldGroupKey.value = ''
+  startProcessAllowMixedTypes.value = false
   startProcessTitle.value = title
   const head = {
     oid: record.oid,
@@ -4080,11 +4263,13 @@ function openStartProcess(record, extraEntities = [], title = '发起流程') {
  */
 async function onTailor(kind, record, patch) {
   if (!record?.oid || !kind) return
-  const what = patch.ownerRole !== undefined
-    ? `责任人已改为「${patch.ownerRole}」`
-    : patch.mandatory !== undefined
-      ? (patch.mandatory ? '已改为强制' : '已改为可选')
-      : (patch.disabled ? '已标记「本项目不适用」' : '已恢复适用')
+  const what = patch.deadline !== undefined
+    ? (patch.deadline ? `截止日期已设为 ${patch.deadline}` : '截止日期已清除')
+    : patch.ownerRole !== undefined
+      ? `责任人已改为「${patch.ownerRole}」`
+      : patch.mandatory !== undefined
+        ? (patch.mandatory ? '已改为强制' : '已改为可选')
+        : (patch.disabled ? '已标记「本项目不适用」' : '已恢复适用')
   try {
     const res = await tailorInstance(kind, record.oid, patch)
     if (res?.code === 200) {
@@ -4147,6 +4332,26 @@ function handleDocAction({ key }, doc) {
   }
 }
 
+/**
+ * 结构件类对象（Part 的子类型 STRUCTURAL）—— 只有它不单独发起评审，
+ * 统一从「产品数模」页签的数模行发起（2026-12-13 用户要求）。
+ *
+ * <p>刻意不按"所有 Part"判：电子元器件 / PCBA / 电气件 / 软件等子类型各有自己的流程
+ * （如元器件引入），入口必须保留。物料清单行带 typeCode，研发资料/文件夹列表行带
+ * typeDefinitionCode，两个字段都认。
+ */
+function isStructuralPart(record) {
+  const code = String(record?.typeDefinitionCode || record?.typeCode || '').toUpperCase()
+  return code === 'STRUCTURAL'
+}
+
+/**
+ * 结构件不单独发起流程的引导文案（2026-12-13 用户要求）：
+ * 结构评审的对象是「结构件 + 它的三维数模」，只发结构件会漏掉数模、状态也无法与数模对齐，
+ * 所以入口统一到「产品数模」页签的数模行。
+ */
+const PART_PROCESS_ENTRY_HINT = '结构评审须与三维数模一起发起：请到「产品数模」页签，在对应数模行点「启动结构评审」'
+
 /** 统一零组件/文档操作分发 */
 function handleMixedAction({ key }, record) {
   const isPart = record.entityType === 'PART'
@@ -4199,6 +4404,13 @@ function handleMixedAction({ key }, record) {
       openLifecycle(record)
       break
     case 'workflow':
+      // 结构件不单独发起流程：结构评审要结构件与三维数模一起进流程，
+      // 统一入口在「产品数模」页签的数模行「启动结构评审」（2026-12-13 用户要求）。
+      // 其余 Part 子类型（电子元器件 / PCBA / 电气件…）仍可各自单独发起。
+      if (isStructuralPart(record)) {
+        message.warning(PART_PROCESS_ENTRY_HINT)
+        break
+      }
       openStartProcess(record)
       break
     case 'upgradeToGen':
@@ -4945,10 +5157,9 @@ async function confirmMove() {
         )
       }
       moveModalVisible.value = false
-      if (selectedFolder.value) {
-        if (isPart) loadParts(selectedFolder.value.oid)
-        loadDocuments(selectedFolder.value.oid)
-      }
+      // 物料清单 / 产品数模按容器聚合且各带缓存，只刷「当前文件夹」会让页签列表纹丝不动。
+      // 统一走 refreshObjectLists：当前页签 force 重取，其它页签作废缓存（2026-12-14 删除/移动不刷新修复）
+      refreshObjectLists()
     } else {
       message.error(res.message || '移动失败')
     }
@@ -5845,6 +6056,35 @@ onMounted(() => {
 .pl-stage-view :deep(.ant-tabs-nav) { margin-bottom: 8px; flex-shrink: 0; }
 .pl-stage-view :deep(.ant-tabs-tab) { font-size: 13px; }
 
+/* 页签右端的阶段口径提示：小灰字 + 悬停解释，不抢页签的视觉权重 */
+.pl-stage-scope-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-right: 4px;
+  color: var(--pl-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: help;
+}
+.pl-stage-scope-hint :deep(.anticon) { font-size: 12px; }
+
+/* ===== CAD 详情弹窗（装配树 / 详情 / 修改历史）=====
+   body 高度固定 560：页签内容必须"自己滚"，否则装配树几十行会把 body 撑破，
+   底部行被 modal 的圆角裁掉（用户反馈：模型树超出弹窗高度）。
+   高度链要逐层接上：body(560) → tabs(100%) → content-holder(flex:1,min-height:0)
+   → content(100%) → tab-pane(100%)；少一层，里面的 height:100% 就会退化成 auto。 */
+.cad-detail-tabs {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.cad-detail-tabs :deep(.ant-tabs-nav) { flex: none; margin-bottom: 8px; }
+.cad-detail-tabs :deep(.ant-tabs-content-holder) { flex: 1; min-height: 0; overflow: hidden; }
+.cad-detail-tabs :deep(.ant-tabs-content) { height: 100%; }
+.cad-detail-tabs :deep(.ant-tabs-tabpane) { height: 100%; }
+
 /* 物料清单页签：一行 = 一颗物料（不是一条 BOM 行）——
    顶部先把口径写出来，免得用户对着表格猜"为什么数量是加起来的" */
 .pl-bom-materials { margin-top: 8px; }
@@ -5858,6 +6098,8 @@ onMounted(() => {
   font-size: 12px;
 }
 .pl-bom-materials-hint strong { font-weight: 600; }
+/* 本页不提供零件单独发起流程的入口，用这句把统一入口指出来，免得用户找「发起流程」 */
+.pl-bom-materials-tip { margin-left: 8px; font-style: normal; color: #bfbfbf; }
 .pl-bom-materials-count { flex-shrink: 0; display: inline-flex; align-items: center; }
 
 /* 产品数模页签：一行 = 一份三维数模文件。
@@ -5898,19 +6140,23 @@ onMounted(() => {
   font-size: 13px;
 }
 
-/* 转换中：进度条 + 阶段文案压在同一格里，列宽 130 也放得下 */
-.pl-cad-progress {
-  margin-top: 2px;
-}
-.pl-cad-progress :deep(.ant-progress) {
-  margin: 0;
-  line-height: 1;
-}
 .pl-cad-file {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+/* 文件大小跟在文件名后：灰字、不参与压缩（文件名先截断，大小始终看得见） */
+.pl-cad-size {
+  flex: none;
+  color: var(--pl-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 工具区里的"检出人"说明：下拉本身只显示「全部 / 我检出的」，不加前缀看不出在筛什么 */
+.pl-cad-filter-label {
+  font-size: 12px;
+  color: var(--pl-text-muted);
 }
 /* 缩略图外层：锁角标要绝对定位在右下角，需要一个定位上下文 */
 .pl-cad-thumb-wrap {
@@ -6018,8 +6264,17 @@ onMounted(() => {
   height: 36px;
   object-fit: contain;
   border-radius: 4px;
-  border: 1px solid var(--pl-border, #f0f0f0);
-  background: #fafafa;
+  /* PDF 导出的缩略图是白纸白底，浅灰边框在白底表格里几乎看不见；
+     改用深色边框勾出纸张边界，再衬白底（避免与行背景融在一起） */
+  border: 1px solid #434343;
+  background: #fff;
+  box-sizing: border-box;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pl-doc-thumb-wrap.is-link:hover .pl-doc-thumb :deep(.ant-image-img) {
+  border-color: #1677ff;
+  box-shadow: 0 1px 4px rgba(22, 119, 255, 0.28);
 }
 .pl-doc-thumb-empty {
   width: 36px;
@@ -6036,7 +6291,8 @@ onMounted(() => {
   justify-content: center;
 }
 
-.pl-cad-file > span {
+/* 文件名过长时截断（大小那一段不参与，见 .pl-cad-size） */
+.pl-cad-file > span:not(.pl-cad-size) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

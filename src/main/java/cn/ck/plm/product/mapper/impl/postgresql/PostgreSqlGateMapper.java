@@ -10,6 +10,7 @@ import cn.ck.plm.product.mapper.GateMapper;
 import org.apache.ibatis.annotations.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -21,14 +22,15 @@ import java.util.List;
 @ConditionalOnProperty(name = "plm.database.type", havingValue = "postgresql", matchIfMissing = true)
 public interface PostgreSqlGateMapper extends GateMapper {
 
-    String COLS = "oid, owner_oid, owner_type, code, name, description, stage_key, type, process_key, "
+    String COLS = "oid, owner_oid, owner_type, code, name, description, stage_key, deadline, type, process_key, "
             + "decision_options, auto_checks, required_participants, record_fields, evidence_required, "
             + "industry_note, template_code, status, decision, decided_by, decided_at, decision_note, "
             + "disabled, sort_order, creator, created_at, updater, updated_at";
 
     @Override
     @Insert("INSERT INTO ck_gate (" + COLS + ") VALUES ("
-            + "#{oid}, #{ownerOid}, #{ownerType}, #{code}, #{name}, #{description}, #{stageKey}, #{type}, "
+            + "#{oid}, #{ownerOid}, #{ownerType}, #{code}, #{name}, #{description}, #{stageKey}, "
+            + "#{deadline,jdbcType=DATE}, #{type}, "
             + "#{processKey}, #{decisionOptions}, #{autoChecks}, #{requiredParticipants}, #{recordFields}, "
             + "#{evidenceRequired}, #{industryNote}, #{templateCode}, #{status}, #{decision}, #{decidedBy}, "
             + "#{decidedAt}, #{decisionNote}, #{disabled}, #{sortOrder}, "
@@ -55,4 +57,8 @@ public interface PostgreSqlGateMapper extends GateMapper {
     @Override
     @Update("UPDATE ck_gate SET disabled = #{disabled}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
     int updateDisabled(@Param("oid") String oid, @Param("disabled") boolean disabled);
+
+    @Override
+    @Update("UPDATE ck_gate SET deadline = #{deadline,jdbcType=DATE}, updated_at = CURRENT_TIMESTAMP WHERE oid = #{oid}")
+    int updateDeadline(@Param("oid") String oid, @Param("deadline") LocalDate deadline);
 }
