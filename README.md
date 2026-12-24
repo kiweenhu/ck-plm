@@ -2,8 +2,8 @@
 
 **中文** | [English](README.en.md)
 
-> 国内首个开源的产品生命周期管理（PLM）平台
-> The First Open-Source PLM Platform in China
+> 国产开源的产品生命周期管理（PLM）平台
+> An Open-Source PLM Platform from China
 >
 > 致力于开源 PLM 项目构建，把经验还给行业
 > Building open-source PLM — giving hard-won experience back to the industry

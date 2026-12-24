@@ -1,6 +1,6 @@
 # CK-PLM
 
-> The First Open-Source PLM Platform in China
+> An Open-Source PLM Platform from China
 
 [中文](README.md) | **English**
 
