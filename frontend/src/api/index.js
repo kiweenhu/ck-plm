@@ -1456,8 +1456,8 @@ export function updateFileStorageConfig(oid, data) {
 export function deleteFileStorageConfig(oid) {
   return request.delete(`/file-storage/${oid}`)
 }
-export function getFileStorageSummary() {
-  return request.get('/file-storage/summary')
+export function getFileStorageSummary(tenantOid) {
+  return request.get('/file-storage/summary', { params: tenantOid ? { tenantOid } : {} })
 }
 
 // ==================== 用户活动 API ====================
@@ -2593,6 +2593,45 @@ export function listCapabilities() {
   return request.get('/capabilities')
 }
 
+// ==================== 容器权限（灰度）授权管理 API ====================
+// 设计：容器 × 角色 → 预设档位；唯一新增表 ck_container_grant。
+// 开/关为租户级灰度开关（ck_tenant_capability.CONTAINER_PERMISSION）。
+
+/** 查询某容器上的全部角色授权（含角色名 / 档位） */
+export function getContainerGrants(containerOid) {
+  return request.get('/container-grants', { params: { containerOid } })
+}
+
+/** 查询某容器团队中已加入的角色（可添加授权的角色候选） */
+export function getContainerAvailableRoles(containerOid) {
+  return request.get('/container-grants/available-roles', { params: { containerOid } })
+}
+
+/** 新增容器角色授权：{ containerOid, containerType, roleCode, objectTypeCodes: ['ELECTRONIC', ...], profile }；objectTypeCodes 传 ['*'] 表示全部对象类型（兼容单对象 objectTypeCode） */
+export function addContainerGrant(data) {
+  return request.post('/container-grants', data)
+}
+
+/** 移除一条容器授权 */
+export function removeContainerGrant(oid) {
+  return request.delete(`/container-grants/${oid}`)
+}
+
+/** 当前用户在某容器 + 对象类型上的允许动作（actions: ['READ', ...]，供前端菜单/按钮显隐） */
+export function getMyContainerAccess(containerOid, objectTypeCode) {
+  return request.get('/container-grants/my-access', { params: { containerOid, objectTypeCode } })
+}
+
+/** 读取容器权限灰度开关状态 */
+export function getContainerPermissionSettings() {
+  return request.get('/container-grants/settings')
+}
+
+/** 开启 / 关闭容器权限模式（仅租户管理员） */
+export function updateContainerPermissionSettings(enabled) {
+  return request.put('/container-grants/settings', { enabled })
+}
+
 // ==================== 方法论实例 API（系列 / 型号页的面板数据源） ====================
 
 /**
@@ -2980,6 +3019,23 @@ export function getResourceChildren() {
 /** 查询本租户的企业资源库根节点（未初始化时 data 为 null） */
 export function getResourceRoot() {
   return request.get('/resource-containers/root')
+}
+
+// ==================== 企业资源库管理员清单（仅租户管理员可维护） ====================
+
+/** 查询各资源库及其管理员清单 */
+export function getResourceLibraryAdmins() {
+  return request.get('/resource-library-admins')
+}
+
+/** 向某资源库管理员清单添加用户（userId 为登录用户名） */
+export function addResourceLibraryAdmin(containerOid, userId) {
+  return request.post('/resource-library-admins', { containerOid, userId })
+}
+
+/** 从某资源库管理员清单移除用户 */
+export function removeResourceLibraryAdmin(containerOid, userId) {
+  return request.delete('/resource-library-admins', { params: { containerOid, userId } })
 }
 
 /**

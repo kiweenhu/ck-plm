@@ -7,6 +7,7 @@
 
 package cn.ck.plm.iam.security;
 
+import cn.ck.plm.permission.web.PermissionInterceptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,14 +29,16 @@ public class AuthConfig implements WebMvcConfigurer {
     private static final Logger log = LoggerFactory.getLogger(AuthConfig.class);
 
     private final AuthInterceptor authInterceptor;
+    private final PermissionInterceptor permissionInterceptor;
 
     @Value("${plm.storage.base-path}")
     private String rawBasePath;
 
     private Path basePath;
 
-    public AuthConfig(AuthInterceptor authInterceptor) {
+    public AuthConfig(AuthInterceptor authInterceptor, PermissionInterceptor permissionInterceptor) {
         this.authInterceptor = authInterceptor;
+        this.permissionInterceptor = permissionInterceptor;
     }
 
     @PostConstruct
@@ -66,6 +69,9 @@ public class AuthConfig implements WebMvcConfigurer {
                         "/api/internal/drawing/**",
                         "/error"
                 );
+        // 权限拦截器：仅处理带 @RequirePermission 的 Controller 方法（注册在认证之后，确保上下文已设置）
+        registry.addInterceptor(permissionInterceptor)
+                .addPathPatterns("/api/**");
     }
 
     @Override

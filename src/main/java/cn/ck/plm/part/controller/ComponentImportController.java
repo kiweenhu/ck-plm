@@ -21,6 +21,8 @@ import cn.ck.plm.document.service.EngDocPartLinkService;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.part.entity.PartIteration;
 import cn.ck.plm.part.mapper.PartIterationMapper;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.resource.service.api.ResourceLibraryService;
 import cn.ck.plm.softtype.dto.SoftTypeInstanceResult;
 import cn.ck.plm.softtype.service.api.SoftTypeInstanceService;
@@ -65,6 +67,7 @@ public class ComponentImportController {
     private final LifecycleStatusService lifecycleStatusService;
     private final PartIterationMapper partIterationMapper;
     private final CadConvertService cadConvertService;
+    private final PermissionService permissionService;
 
     public ComponentImportController(SoftTypeInstanceService softTypeInstanceService,
                                      EngDocPartLinkService engDocPartLinkService,
@@ -73,7 +76,8 @@ public class ComponentImportController {
                                      ResourceLibraryService resourceLibraryService,
                                      LifecycleStatusService lifecycleStatusService,
                                      PartIterationMapper partIterationMapper,
-                                     CadConvertService cadConvertService) {
+                                     CadConvertService cadConvertService,
+                                     PermissionService permissionService) {
         this.softTypeInstanceService = softTypeInstanceService;
         this.engDocPartLinkService = engDocPartLinkService;
         this.fileStorage = fileStorage;
@@ -82,6 +86,7 @@ public class ComponentImportController {
         this.lifecycleStatusService = lifecycleStatusService;
         this.partIterationMapper = partIterationMapper;
         this.cadConvertService = cadConvertService;
+        this.permissionService = permissionService;
     }
 
     /** 下载 Excel 模板（按标准件 / 通用件生成对应 sheet 名与示例）。 */
@@ -147,6 +152,9 @@ public class ComponentImportController {
             @RequestParam(name = "zip") MultipartFile zip) {
         if (excel.isEmpty() || zip.isEmpty()) return ApiResponse.fail(400, "Excel 与 CAD zip 均不能为空");
         String typeCode = "GEN_PART".equalsIgnoreCase(libCode) ? "GEN_PART" : "STD_PART";
+        if (!permissionService.canOnContainerType(containerOid, typeCode, Action.CREATE)) {
+            return ApiResponse.fail(403, "没有权限在该容器中创建零件");
+        }
         String tenantOid = TenantContext.get();
         List<Map<String, Object>> rows;
         Path tempDir = null;

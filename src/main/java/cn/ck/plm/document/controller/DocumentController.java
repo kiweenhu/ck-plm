@@ -15,6 +15,9 @@ import cn.ck.plm.document.entity.Document;
 import cn.ck.plm.document.entity.DocumentIteration;
 import cn.ck.plm.document.service.api.DocumentService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.softtype.dto.SoftTypeInstanceResult;
 import cn.ck.plm.softtype.service.api.IBADataService;
 import cn.ck.plm.softtype.service.api.SoftTypeInstanceService;
@@ -25,6 +28,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Document 文档 REST API 控制器。
@@ -43,6 +48,7 @@ public class DocumentController {
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
     private final OperationActivityRecorder activityRecorder;
+    private final PermissionService permissionService;
 
     public DocumentController(DocumentService documentService, IBADataService ibaDataService,
                               ClsIbaDataService clsIbaDataService,
@@ -50,7 +56,8 @@ public class DocumentController {
                               ClsIbaDataSupport clsIbaDataSupport,
                               ObjectMapper objectMapper,
                               SoftTypeInstanceService softTypeInstanceService,
-                              OperationActivityRecorder activityRecorder) {
+                              OperationActivityRecorder activityRecorder,
+                              PermissionService permissionService) {
         this.documentService = documentService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -59,6 +66,7 @@ public class DocumentController {
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
         this.activityRecorder = activityRecorder;
+        this.permissionService = permissionService;
     }
 
     /**
@@ -71,6 +79,7 @@ public class DocumentController {
      * 将显式返回 400，而非静默写入 ck_document。
      */
     @PostMapping
+    @RequirePermission(action = Action.CREATE, containerTarget = true)
     public ApiResponse<Document> create(@RequestBody Map<String, Object> body) {
         try {
             String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
@@ -90,6 +99,7 @@ public class DocumentController {
 
     /** 更新文档 */
     @PutMapping("/{oid}")
+    @RequirePermission(action = Action.EDIT, objectType = "DOCUMENT")
     public ApiResponse<Document> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             // 更新编排已收敛到 DocumentServiceImpl#updateInstance，与统一入口共用同一实现
@@ -108,6 +118,7 @@ public class DocumentController {
 
     /** 重命名文档 */
     @PutMapping("/{oid}/rename")
+    @RequirePermission(action = Action.EDIT, objectType = "DOCUMENT")
     public ApiResponse<Document> rename(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             String name = body.get("name") != null ? body.get("name").toString() : null;
@@ -126,6 +137,7 @@ public class DocumentController {
 
     /** 移动文档到新的容器/阶段/文件夹位置 */
     @PutMapping("/{oid}/move")
+    @RequirePermission(action = Action.EDIT, objectType = "DOCUMENT", checkTargetContainer = true)
     public ApiResponse<Document> move(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             String containerOid = body.get("containerOid") != null ? body.get("containerOid").toString() : null;
@@ -147,6 +159,7 @@ public class DocumentController {
 
     /** 删除文档（含全部子版本） */
     @DeleteMapping("/{oid}")
+    @RequirePermission(action = Action.DELETE, objectType = "DOCUMENT")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -163,6 +176,7 @@ public class DocumentController {
 
     /** 删除文档的最新小版本（仅删除最新 iteration） */
     @DeleteMapping("/{oid}/latest-iteration")
+    @RequirePermission(action = Action.DELETE, objectType = "DOCUMENT")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -179,6 +193,7 @@ public class DocumentController {
 
     /** 新建视图版本（创建新的大版本 revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
+    @RequirePermission(action = Action.EDIT, objectType = "DOCUMENT")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -226,6 +241,7 @@ public class DocumentController {
      * <p>读取编排已收敛到 {@code DocumentInstanceCreator#get}，与统一入口共用同一实现。
      */
     @GetMapping("/{oid}")
+    @RequirePermission(action = Action.READ, objectType = "DOCUMENT")
     public ApiResponse<Map<String, Object>> getByOid(@PathVariable String oid) {
         Object entity = softTypeInstanceService.getForHost(IBA_ENTITY_TYPE, oid, null);
         if (entity == null) {
@@ -253,7 +269,8 @@ public class DocumentController {
             } else {
                 return ApiResponse.fail(400, "请提供 containerOid 或 folderOid 参数");
             }
-            return ApiResponse.ok(docs);
+            return ApiResponse.ok(filterVisible(docs, Document::getContainerOid,
+                    Document::getTypeDefinitionCode));
         } catch (Exception e) {
             return ApiResponse.fail(500, "查询文档失败: " + e.getMessage());
         }
@@ -264,7 +281,8 @@ public class DocumentController {
     public ApiResponse<List<DocumentVO>> listFolderDetails(@RequestParam String folderOid) {
         try {
             List<DocumentVO> vos = documentService.findVOsByFolder(folderOid);
-            return ApiResponse.ok(vos);
+            return ApiResponse.ok(filterVisible(vos, DocumentVO::getContainerOid,
+                    DocumentVO::getTypeDefinitionCode));
         } catch (Exception e) {
             return ApiResponse.fail(500, "查询文档详情失败: " + e.getMessage());
         }
@@ -272,6 +290,7 @@ public class DocumentController {
 
     /** 查询文档历史版本（所有子版本），附加主对象 clsOid、实体 IBA 属性值（ck_type_iba_data）与迭代级分类 IBA 属性值（ck_cls_iba_data，entity_oid = 迭代 oid） */
     @GetMapping("/{oid}/iterations")
+    @RequirePermission(action = Action.READ, objectType = "DOCUMENT")
     public ApiResponse<List<Map<String, Object>>> iterations(@PathVariable String oid) {
         List<DocumentIteration> iterations = documentService.findIterationsByMaster(oid);
         Document master = documentService.findByOid(oid);
@@ -289,4 +308,25 @@ public class DocumentController {
         }
         return ApiResponse.ok(result);
     }
+
+    /**
+     * 读侧可见性过滤（P2）：按「容器 + 对象类型编码」过滤列表；开关关闭或管理员不限。
+     */
+    private <T> List<T> filterVisible(List<T> items, Function<T, String> containerGetter,
+                                      Function<T, String> typeCodeGetter) {
+        if (items == null || items.isEmpty()) {
+            return items;
+        }
+        java.util.function.BiPredicate<String, String> access =
+                permissionService.containerObjectAccess(Action.READ);
+        List<T> result = new ArrayList<>();
+        for (T item : items) {
+            String containerOid = containerGetter.apply(item);
+            if (containerOid != null && access.test(containerOid, typeCodeGetter.apply(item))) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
 }

@@ -54,10 +54,11 @@ public class FileStorageConfigController {
         return ApiResponse.ok();
     }
 
-    /** 存储统计汇总 */
+    /** 存储统计汇总（平台管理员可指定租户；其余租户忽略该参数，只统计本租户） */
     @GetMapping("/summary")
-    public ApiResponse<List<FileStorageSummaryVO>> summary() {
-        return ApiResponse.ok(service.getSummary());
+    public ApiResponse<List<FileStorageSummaryVO>> summary(
+            @RequestParam(value = "tenantOid", required = false) String tenantOid) {
+        return ApiResponse.ok(service.getSummary(tenantOid));
     }
 
     /** 检查存储告警 */

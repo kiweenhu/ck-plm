@@ -69,7 +69,7 @@ function resolveAppVersion() {
 }
 
 /**
- * 界面展示用的版本号：与 package.json 保持一致（含补位段，如 0.6.0 显示 v0.6.0）。
+ * 界面展示用的版本号：与 package.json 保持一致（含补位段，如 0.7.0 显示 v0.7.0）。
  */
 const appVersion = resolveAppVersion()
 

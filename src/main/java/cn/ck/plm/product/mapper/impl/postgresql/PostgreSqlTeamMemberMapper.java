@@ -60,4 +60,11 @@ public interface PostgreSqlTeamMemberMapper extends TeamMemberMapper {
     @Override
     @Select("SELECT team_oid FROM ck_team_member WHERE user_id = #{userId}")
     List<String> selectTeamOidsByUserId(@Param("userId") String userId);
+
+    /** 该用户（username）在各团队中的成员行（含角色名）—— 统一鉴权入口读取团队角色用（2026-12） */
+    @Override
+    @Select("SELECT oid, team_oid, user_id, role_name, creator, created_at, updater, updated_at " +
+            "FROM ck_team_member WHERE user_id = #{userId} ORDER BY team_oid ASC, oid ASC")
+    @ResultMap("teamMemberResult")
+    List<TeamMember> selectByUserId(@Param("userId") String userId);
 }

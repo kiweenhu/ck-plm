@@ -2,7 +2,7 @@
   <div class="pmp-panel">
     <!-- 工具栏：新增 AML -->
     <div class="pmp-bar">
-      <a-button type="primary" :disabled="!partOid" @click="openAmlForm()">
+      <a-button v-if="canEdit" type="primary" :disabled="!partOid" @click="openAmlForm()">
         <PlusOutlined /> 新增制造商料号
       </a-button>
       <span class="pmp-hint">
@@ -38,7 +38,7 @@
               供货渠道（AVL）—— <b>{{ record.aml.mpn }}</b>
               共 {{ record.avls.length }} 家
             </span>
-            <a-button type="link" size="small" @click="openAvlForm(record.aml)">
+            <a-button v-if="canEdit" type="link" size="small" @click="openAvlForm(record.aml)">
               <PlusOutlined /> 新增渠道
             </a-button>
           </div>
@@ -52,10 +52,12 @@
                 <span v-else class="pmp-hint">—</span>
               </template>
               <template v-else-if="column.key === 'action'">
-                <a-button type="link" size="small" @click="openAvlForm(record.aml, avl)">编辑</a-button>
-                <a-popconfirm title="确定删除该供货渠道？" ok-text="删除" cancel-text="取消" @confirm="removeAvl(avl)">
-                  <a-button type="link" size="small" danger>删除</a-button>
-                </a-popconfirm>
+                <template v-if="canEdit">
+                  <a-button type="link" size="small" @click="openAvlForm(record.aml, avl)">编辑</a-button>
+                  <a-popconfirm title="确定删除该供货渠道？" ok-text="删除" cancel-text="取消" @confirm="removeAvl(avl)">
+                    <a-button type="link" size="small" danger>删除</a-button>
+                  </a-popconfirm>
+                </template>
               </template>
             </template>
           </a-table>
@@ -76,10 +78,12 @@
           </a-tag>
         </template>
         <template v-else-if="column.key === 'action'">
-          <a-button type="link" size="small" @click="openAmlForm(record.aml)">编辑</a-button>
-          <a-popconfirm title="删除该 AML 行会一并删掉它下面的全部供货渠道，确定？" ok-text="删除" cancel-text="取消" @confirm="removeAml(record.aml)">
-            <a-button type="link" size="small" danger>删除</a-button>
-          </a-popconfirm>
+          <template v-if="canEdit">
+            <a-button type="link" size="small" @click="openAmlForm(record.aml)">编辑</a-button>
+            <a-popconfirm title="删除该 AML 行会一并删掉它下面的全部供货渠道，确定？" ok-text="删除" cancel-text="取消" @confirm="removeAml(record.aml)">
+              <a-button type="link" size="small" danger>删除</a-button>
+            </a-popconfirm>
+          </template>
         </template>
       </template>
       <template #emptyText>
@@ -165,6 +169,8 @@ import {
 const props = defineProps({
   /** 内部件（Part 主对象）oid —— 本面板管理它的 AML/AVL */
   partOid: { type: String, required: true },
+  /** 是否有该零件的 EDIT 权限；无权限时仅展示，不显示新增/编辑/删除入口 */
+  canEdit: { type: Boolean, default: true },
 })
 
 const submitting = ref(false)

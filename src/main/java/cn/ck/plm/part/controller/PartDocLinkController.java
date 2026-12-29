@@ -14,6 +14,7 @@ import cn.ck.plm.part.entity.PartReferenceLink;
 import cn.ck.plm.part.mapper.PartIterationMapper;
 import cn.ck.plm.part.service.api.PartDescribeLinkService;
 import cn.ck.plm.part.service.api.PartReferenceLinkService;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -43,13 +44,18 @@ public class PartDocLinkController {
     private final PartDescribeLinkService describeLinkService;
     private final PartReferenceLinkService referenceLinkService;
     private final PartIterationMapper partIterationMapper;
+    private final PartPermissionGuard partPermissionGuard;
+
+    private static final String DENY_EDIT = "没有权限对该零件执行 EDIT 操作";
 
     public PartDocLinkController(PartDescribeLinkService describeLinkService,
                                  PartReferenceLinkService referenceLinkService,
-                                 PartIterationMapper partIterationMapper) {
+                                 PartIterationMapper partIterationMapper,
+                                 PartPermissionGuard partPermissionGuard) {
         this.describeLinkService = describeLinkService;
         this.referenceLinkService = referenceLinkService;
         this.partIterationMapper = partIterationMapper;
+        this.partPermissionGuard = partPermissionGuard;
     }
 
     // ==================== 查询 ====================
@@ -92,6 +98,9 @@ public class PartDocLinkController {
         if (iterOid == null) {
             return ApiResponse.fail(400, "缺少零件迭代信息（partIterationOid 或 partOid）");
         }
+        if (!partPermissionGuard.canEditIteration(iterOid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         String docMasterOid = str(body.get("docMasterOid"));
         if (docMasterOid == null) {
             return ApiResponse.fail(400, "缺少文档（docMasterOid）");
@@ -127,6 +136,9 @@ public class PartDocLinkController {
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid,
                                     @RequestParam(required = false, defaultValue = "REFERENCE") String linkType) {
+        if (!partPermissionGuard.canEditDocPartLink(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             if ("DESCRIBES".equals(normalizeType(linkType))) {
                 describeLinkService.delete(oid);
@@ -144,6 +156,9 @@ public class PartDocLinkController {
     /** 晋升：REFERENCE → DESCRIBES（进入技术状态基线） */
     @PostMapping("/{oid}/promote")
     public ApiResponse<Object> promote(@PathVariable String oid) {
+        if (!partPermissionGuard.canEditDocPartLink(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             return ApiResponse.ok(describeLinkService.promote(oid));
         } catch (IllegalArgumentException e) {

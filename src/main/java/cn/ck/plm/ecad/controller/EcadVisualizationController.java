@@ -11,6 +11,8 @@ import cn.ck.plm.ecad.entity.EcadVisualization;
 import cn.ck.plm.ecad.entity.EcadVisualizationPage;
 import cn.ck.plm.ecad.service.api.EcadVisualizationService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -34,9 +36,12 @@ import java.util.Map;
 public class EcadVisualizationController {
 
     private final EcadVisualizationService visualizationService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
-    public EcadVisualizationController(EcadVisualizationService visualizationService) {
+    public EcadVisualizationController(EcadVisualizationService visualizationService,
+                                       EngDocumentPermissionGuard engDocGuard) {
         this.visualizationService = visualizationService;
+        this.engDocGuard = engDocGuard;
     }
 
     /** 取某原理图最近一次检入的浏览产物 */
@@ -44,6 +49,9 @@ public class EcadVisualizationController {
     public ApiResponse<Map<String, Object>> latest(@RequestParam String schematicOid) {
         if (schematicOid == null || schematicOid.isBlank()) {
             return ApiResponse.fail(400, "缺少 schematicOid");
+        }
+        if (!engDocGuard.canSchematic(schematicOid, Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该原理图的在线浏览产物");
         }
         EcadVisualization visualization = visualizationService.getLatestBySchematic(schematicOid);
         if (visualization == null) {
@@ -58,6 +66,9 @@ public class EcadVisualizationController {
         EcadVisualization visualization = visualizationService.getByOid(oid);
         if (visualization == null) {
             return ApiResponse.fail(404, "记录不存在");
+        }
+        if (!engDocGuard.canSchematic(visualization.getSchematicOid(), Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该原理图的在线浏览产物");
         }
         return ApiResponse.ok(toView(visualization));
     }

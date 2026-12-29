@@ -14,6 +14,7 @@ import cn.ck.plm.base.pack.loader.IndustryPackLoader;
 import cn.ck.plm.base.pack.model.PackSource;
 import cn.ck.plm.base.service.api.CapabilityService;
 import cn.ck.plm.base.util.TenantContext;
+import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.iam.entity.Tenant;
 import cn.ck.plm.iam.mapper.TenantMapper;
 import org.slf4j.Logger;
@@ -184,4 +185,52 @@ public class CapabilityServiceImpl implements CapabilityService {
     public boolean has(String capabilityCode) {
         return capabilityCode != null && enabledCodes().contains(capabilityCode);
     }
+
+    @Override
+    public void setEnabled(String capabilityCode, boolean enabled) {
+        if (capabilityCode == null || capabilityCode.trim().isEmpty()) {
+            throw new IllegalArgumentException("能力码不能为空");
+        }
+        String code = capabilityCode.trim();
+        if (!PlatformCapabilities.isImplemented(code)) {
+            throw new IllegalArgumentException("平台尚未实现该能力: " + code);
+        }
+        String tenantOid = TenantContext.get();
+        if (tenantOid == null || tenantOid.isEmpty()) {
+            throw new IllegalStateException("缺少当前租户上下文");
+        }
+        String operator = UserContext.get();
+        LocalDateTime now = LocalDateTime.now();
+        int updated = capabilityMapper.updateEnabled(tenantOid, code, enabled, operator, now);
+        if (updated > 0) {
+            log.info("能力开关变更: tenant={}, capability={}, enabled={}, by={}", tenantOid, code, enabled, operator);
+            return;
+        }
+        // 账本原先没有这一行：补写
+        TenantCapability row = new TenantCapability();
+        row.setOid(UUID.randomUUID().toString());
+        row.setTenantOid(tenantOid);
+        row.setCapabilityCode(code);
+        row.setCapabilityName(capabilityNameOf(code));
+        row.setEnabled(enabled);
+        row.setSourcePack("platform-base@1.0.0");
+        row.setNote("管理员在界面显式设置");
+        row.setCreator(operator);
+        row.setUpdater(operator);
+        row.setCreatedAt(now);
+        row.setUpdatedAt(now);
+        capabilityMapper.insert(row);
+        log.info("能力开关新增并设置: tenant={}, capability={}, enabled={}, by={}", tenantOid, code, enabled, operator);
+    }
+
+    /** 面包屑/管理页展示用的中文名（未登记中文名的能力退回能力码） */
+    private String capabilityNameOf(String code) {
+        if (CAPABILITY_CONTAINER_PERMISSION.equals(code)) {
+            return "容器权限（灰度）";
+        }
+        return code;
+    }
+
+    /** 与 PermissionService 的开关能力码保持同一字面量，避免 base 模块反向依赖 permission 模块 */
+    private static final String CAPABILITY_CONTAINER_PERMISSION = "CONTAINER_PERMISSION";
 }

@@ -27,26 +27,26 @@
         <a-menu @click="onMenuClick">
           <!-- 详情 / 另存为：工程数据（封装 / 图符）暂无详情路由与另存为接口，故仅 Part 宿主提供 -->
           <a-menu-item v-if="!isEngDoc" key="view"><EyeOutlined /> 详情</a-menu-item>
-          <a-menu-item key="rename"><FormOutlined /> 重命名</a-menu-item>
-          <a-menu-item v-if="!isEngDoc" key="saveAs"><CopyOutlined /> 另存为</a-menu-item>
+          <a-menu-item key="rename" :disabled="!recordCan('EDIT')"><FormOutlined /> 重命名</a-menu-item>
+          <a-menu-item v-if="!isEngDoc" key="saveAs" :disabled="!recordCan('EDIT')"><CopyOutlined /> 另存为</a-menu-item>
           <a-menu-item key="history"><HistoryOutlined /> 查看历史版本</a-menu-item>
-          <a-menu-item v-if="!isCheckedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
-          <a-menu-item v-if="!isCheckedOut" key="checkoutEdit"><EditOutlined /> 检出并编辑</a-menu-item>
-          <a-menu-item v-if="isCheckedOut" key="edit"><EditOutlined /> 编辑</a-menu-item>
-          <a-menu-item v-if="isCheckedOut" key="checkin"><CheckOutlined /> 检入</a-menu-item>
-          <a-menu-item v-if="isCheckedOut" key="undoCheckout"><RollbackOutlined /> 取消检出</a-menu-item>
-          <a-menu-item v-if="showDownload && record.ckfileOid" key="download"><DownloadOutlined /> 下载主文件</a-menu-item>
+          <a-menu-item v-if="!isCheckedOut" key="checkout" :disabled="!recordCan('CHECKOUT')"><LockOutlined /> 检出</a-menu-item>
+          <a-menu-item v-if="!isCheckedOut" key="checkoutEdit" :disabled="!recordCan('CHECKOUT')"><EditOutlined /> 检出并编辑</a-menu-item>
+          <a-menu-item v-if="isCheckedOut" key="edit" :disabled="!recordCan('EDIT')"><EditOutlined /> 编辑</a-menu-item>
+          <a-menu-item v-if="isCheckedOut" key="checkin" :disabled="!recordCan('CHECKOUT')"><CheckOutlined /> 检入</a-menu-item>
+          <a-menu-item v-if="isCheckedOut" key="undoCheckout" :disabled="!recordCan('CHECKOUT')"><RollbackOutlined /> 取消检出</a-menu-item>
+          <a-menu-item v-if="showDownload && record.ckfileOid" key="download" :disabled="!recordCan('DOWNLOAD')"><DownloadOutlined /> 下载主文件</a-menu-item>
           <a-menu-divider />
-          <a-menu-item key="move"><SwapOutlined /> {{ moveLabel }}</a-menu-item>
+          <a-menu-item key="move" :disabled="!recordCan('EDIT')"><SwapOutlined /> {{ moveLabel }}</a-menu-item>
           <!-- 当前状态在模板里没开"可修订"就不出现（后端 ensureRevisable 同样会拒） -->
-          <a-menu-item v-if="record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
+          <a-menu-item v-if="record.revisable !== false" key="revise" :disabled="!recordCan('EDIT')"><BranchesOutlined /> 修订</a-menu-item>
           <a-menu-divider />
-          <a-menu-item v-if="!isCheckedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
+          <a-menu-item v-if="!isCheckedOut" key="lifecycle" :disabled="!recordCan('EDIT')"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
           <!-- 元器件（ELECTRONIC / IPN）语境叫「发起器件认证」—— 与元器件引入（认定）流程
                component-introduction 的语义对齐；其余类型（结构件 / 标准件 / 工程数据…）保持「发起流程」 -->
-          <a-menu-item v-if="!isCheckedOut && canStartProcess" key="workflow"><SendOutlined /> {{ workflowLabel }}</a-menu-item>
+          <a-menu-item v-if="!isCheckedOut && canStartProcess" key="workflow" :disabled="!recordCan('EDIT')"><SendOutlined /> {{ workflowLabel }}</a-menu-item>
           <a-menu-divider />
-          <a-menu-item v-if="!isCheckedOut" key="delete" danger><DeleteOutlined /> 删除</a-menu-item>
+          <a-menu-item v-if="!isCheckedOut" key="delete" danger :disabled="!recordCan('DELETE')"><DeleteOutlined /> 删除</a-menu-item>
         </a-menu>
       </template>
     </a-dropdown>
@@ -265,7 +265,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { useRouter } from 'vue-router'
 import {
@@ -287,7 +287,7 @@ import {
   checkoutEngineeringDocument, checkinEngineeringDocument, undoCheckoutEngineeringDocument,
   deleteEngineeringDocument, deleteEngineeringDocumentLatestIteration,
   updateEngineeringDocument, getEngineeringDocumentIterations,
-  resolveEntityApiPath, getEngDocPartLinks,
+  resolveEntityApiPath, getEngDocPartLinks, getMyContainerAccess,
   // 修订：与检出/检入同构的通用入口（后端按 entityType 路由）
   reviseObject, resolveReviseEntityType,
 } from '@/api'
@@ -301,6 +301,8 @@ const props = defineProps({
   moveMode: { type: String, default: 'folder' },
   /** folder 模式下的目标产品/文件夹树 [{ value, title, children }] */
   moveTreeData: { type: Array, default: () => [] },
+  /** 当前对象所属容器 oid（用于查询权限；缺省时回退 record.containerOid） */
+  containerOid: { type: String, default: '' },
 })
 const emit = defineEmits(['success'])
 
@@ -335,6 +337,35 @@ const hostPath = computed(() => resolveEntityApiPath(props.record.typeDefinition
 
 /** 是否为工程数据（CAD 设计数据：3D 数模 / 2D 工程图 / 封装 / 图符）宿主 */
 const isEngDoc = computed(() => hostPath.value === 'eng-documents')
+
+/**
+ * 当前用户在本容器对应对象类型上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+ * null = 尚未取到（或未传容器 oid），默认放行，由后端 403 兜底。
+ */
+const accessActions = ref(null)
+const accessObjectType = computed(() => props.record?.typeDefinitionCode || (isEngDoc.value ? 'ENG_DOCUMENT' : 'PART'))
+async function loadAccess() {
+  const containerOid = props.containerOid || props.record?.containerOid
+  if (!containerOid) {
+    accessActions.value = null
+    return
+  }
+  try {
+    const res = await getMyContainerAccess(containerOid, accessObjectType.value)
+    accessActions.value = (res?.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    accessActions.value = null
+  }
+}
+function recordCan(action) {
+  if (!accessActions.value) return true
+  return accessActions.value.includes(action)
+}
+watch(
+  () => [props.record?.oid, props.record?.typeDefinitionCode, props.record?.containerOid, props.containerOid],
+  () => { loadAccess() },
+  { immediate: true }
+)
 
 /**
  * 按宿主分派的 API 适配层 —— 使同一套行操作对 Part 与工程数据均可复用。

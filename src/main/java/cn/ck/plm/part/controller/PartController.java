@@ -11,6 +11,9 @@ import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.cls.service.api.ClsIbaDataService;
 import cn.ck.plm.cls.service.impl.ClsIbaDataSupport;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.part.dto.PartVO;
 import cn.ck.plm.part.entity.Part;
 import cn.ck.plm.part.entity.PartIteration;
@@ -26,6 +29,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Part 零组件 REST API 控制器。
@@ -44,6 +49,7 @@ public class PartController {
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
     private final OperationActivityRecorder activityRecorder;
+    private final PermissionService permissionService;
 
     public PartController(PartService partService, IBADataService ibaDataService,
                           ClsIbaDataService clsIbaDataService,
@@ -51,7 +57,8 @@ public class PartController {
                           ClsIbaDataSupport clsIbaDataSupport,
                           ObjectMapper objectMapper,
                           SoftTypeInstanceService softTypeInstanceService,
-                          OperationActivityRecorder activityRecorder) {
+                          OperationActivityRecorder activityRecorder,
+                          PermissionService permissionService) {
         this.partService = partService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -60,6 +67,7 @@ public class PartController {
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
         this.activityRecorder = activityRecorder;
+        this.permissionService = permissionService;
     }
 
     /**
@@ -73,6 +81,7 @@ public class PartController {
      * （例如误把封装 FOOTPRINT 提交到本端点），将显式返回 400，而非静默写入 ck_part。
      */
     @PostMapping
+    @RequirePermission(action = Action.CREATE, containerTarget = true)
     public ApiResponse<Part> create(@RequestBody Map<String, Object> body) {
         try {
             String typeCode = ibaDataSupport.getString(body, "typeDefinitionCode");
@@ -97,6 +106,7 @@ public class PartController {
      * 本端点与统一入口 {@code PUT /api/softtype-instances/{oid}} 共用同一实现，不会分叉。
      */
     @PutMapping("/{oid}")
+    @RequirePermission(action = Action.EDIT, objectType = "PART")
     public ApiResponse<Part> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             Object entity = softTypeInstanceService.updateForHost(IBA_ENTITY_TYPE, oid, body);
@@ -114,6 +124,7 @@ public class PartController {
 
     /** 重命名零组件 */
     @PutMapping("/{oid}/rename")
+    @RequirePermission(action = Action.EDIT, objectType = "PART")
     public ApiResponse<Part> rename(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             String name = ibaDataSupport.getString(body, "name");
@@ -132,6 +143,7 @@ public class PartController {
 
     /** 另存为：复制零组件为新对象 */
     @PostMapping("/{oid}/save-as")
+    @RequirePermission(action = Action.EDIT, objectType = "PART")
     public ApiResponse<Part> saveAs(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             String name = ibaDataSupport.getString(body, "name");
@@ -171,6 +183,7 @@ public class PartController {
 
     /** 移动零组件到新的容器/阶段/文件夹位置 */
     @PutMapping("/{oid}/move")
+    @RequirePermission(action = Action.EDIT, objectType = "PART", checkTargetContainer = true)
     public ApiResponse<Part> move(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         try {
             String containerOid = ibaDataSupport.getString(body, "containerOid");
@@ -194,6 +207,7 @@ public class PartController {
 
     /** 删除零组件（含全部子版本） */
     @DeleteMapping("/{oid}")
+    @RequirePermission(action = Action.DELETE, objectType = "PART")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         Object detail = detailForLog(oid);
         String typeCode = typeCodeOf(detail);
@@ -204,6 +218,7 @@ public class PartController {
 
     /** 删除零组件的最新小版本（仅删除最新 iteration） */
     @DeleteMapping("/{oid}/latest-iteration")
+    @RequirePermission(action = Action.DELETE, objectType = "PART")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
         Object detail = detailForLog(oid);
         String typeCode = typeCodeOf(detail);
@@ -214,6 +229,7 @@ public class PartController {
 
     /** 新建视图版本（创建新的大版本 revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
+    @RequirePermission(action = Action.EDIT, objectType = "PART")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
         Object detail = detailForLog(oid);
         String typeCode = typeCodeOf(detail);
@@ -260,6 +276,7 @@ public class PartController {
      * 避免「原生端点」与「统一入口」两处读取逻辑随迭代分叉。
      */
     @GetMapping("/{oid}")
+    @RequirePermission(action = Action.READ, objectType = "PART")
     public ApiResponse<Map<String, Object>> getByOid(@PathVariable String oid,
                                                       @RequestParam(required = false) String iterationOid) {
         Map<String, Object> params = new HashMap<>();
@@ -278,11 +295,13 @@ public class PartController {
     /** 按文件夹查询 VO */
     @GetMapping("/by-folder")
     public ApiResponse<List<PartVO>> listByFolder(@RequestParam String folderOid) {
-        return ApiResponse.ok(partService.findVOsByFolder(folderOid));
+        return ApiResponse.ok(filterVisible(partService.findVOsByFolder(folderOid),
+                PartVO::getContainerOid, PartVO::getTypeDefinitionCode));
     }
 
     /** 查询零组件历史版本（所有子版本），附加主对象 clsOid、实体 IBA 属性值（ck_type_iba_data）与迭代级分类 IBA 属性值（ck_cls_iba_data，entity_oid = 迭代 oid） */
     @GetMapping("/{oid}/iterations")
+    @RequirePermission(action = Action.READ, objectType = "PART")
     public ApiResponse<List<Map<String, Object>>> iterations(@PathVariable String oid) {
         List<PartIteration> iterations = partService.findIterationsByMaster(oid);
         Part master = partService.findByOid(oid);
@@ -305,9 +324,34 @@ public class PartController {
     @GetMapping("/by-container")
     public ApiResponse<List<Part>> listByContainer(@RequestParam String containerOid,
                                                     @RequestParam(required = false) String keyword) {
+        List<Part> list;
         if (keyword != null && !keyword.trim().isEmpty()) {
-            return ApiResponse.ok(partService.findByContainerAndKeyword(containerOid, keyword.trim()));
+            list = partService.findByContainerAndKeyword(containerOid, keyword.trim());
+        } else {
+            list = partService.findByContainerOid(containerOid);
         }
-        return ApiResponse.ok(partService.findByContainerOid(containerOid));
+        return ApiResponse.ok(filterVisible(list, Part::getContainerOid,
+                Part::getTypeDefinitionCode));
+    }
+
+    /**
+     * 读侧可见性过滤（P2）：按容器权限模型过滤列表；开关关闭或管理员不限。
+     * 同时按「容器 + 对象类型编码」判定，仅匹配到对应对象授权的对象可见（默认拒绝）。
+     */
+    private <T> List<T> filterVisible(List<T> items, Function<T, String> containerGetter,
+                                      Function<T, String> typeCodeGetter) {
+        if (items == null || items.isEmpty()) {
+            return items;
+        }
+        java.util.function.BiPredicate<String, String> access =
+                permissionService.containerObjectAccess(Action.READ);
+        List<T> result = new ArrayList<>();
+        for (T item : items) {
+            String containerOid = containerGetter.apply(item);
+            if (containerOid != null && access.test(containerOid, typeCodeGetter.apply(item))) {
+                result.add(item);
+            }
+        }
+        return result;
     }
 }

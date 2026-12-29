@@ -10,6 +10,7 @@ package cn.ck.plm.part.controller;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.part.entity.PartAlternateLink;
 import cn.ck.plm.part.service.api.PartAlternateLinkService;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -22,24 +23,40 @@ import java.util.List;
 public class PartAlternateLinkController {
 
     private final PartAlternateLinkService alternateLinkService;
+    private final PartPermissionGuard partPermissionGuard;
 
-    public PartAlternateLinkController(PartAlternateLinkService alternateLinkService) {
+    private static final String DENY_EDIT = "没有权限对该零件执行 EDIT 操作";
+
+    public PartAlternateLinkController(PartAlternateLinkService alternateLinkService,
+                                       PartPermissionGuard partPermissionGuard) {
         this.alternateLinkService = alternateLinkService;
+        this.partPermissionGuard = partPermissionGuard;
     }
 
     @PostMapping
     public ApiResponse<PartAlternateLink> create(@RequestBody PartAlternateLink link) {
+        if (!partPermissionGuard.canEditPart(link == null ? null : link.getRoleAPartOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         return ApiResponse.ok(alternateLinkService.create(link));
     }
 
     @PutMapping("/{oid}")
     public ApiResponse<PartAlternateLink> update(@PathVariable String oid, @RequestBody PartAlternateLink link) {
+        PartAlternateLink existing = alternateLinkService.findByOid(oid);
+        if (!partPermissionGuard.canEditPart(existing == null ? null : existing.getRoleAPartOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         link.setOid(oid);
         return ApiResponse.ok(alternateLinkService.update(link));
     }
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        PartAlternateLink existing = alternateLinkService.findByOid(oid);
+        if (!partPermissionGuard.canEditPart(existing == null ? null : existing.getRoleAPartOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         alternateLinkService.delete(oid);
         return ApiResponse.ok();
     }

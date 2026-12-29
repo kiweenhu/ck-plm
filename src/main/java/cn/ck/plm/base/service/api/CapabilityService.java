@@ -29,4 +29,11 @@ public interface CapabilityService {
 
     /** 本租户是否启用了某能力 */
     boolean has(String capabilityCode);
+
+    /**
+     * 显式开启 / 关闭本租户的某能力（灰度开关用）。
+     *
+     * @throws IllegalArgumentException 能力码未在平台实现了登记表中
+     */
+    void setEnabled(String capabilityCode, boolean enabled);
 }

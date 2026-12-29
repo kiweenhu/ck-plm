@@ -13,6 +13,7 @@ import cn.ck.plm.part.entity.PartAml;
 import cn.ck.plm.part.entity.PartAvl;
 import cn.ck.plm.part.entity.Supplier;
 import cn.ck.plm.part.service.api.MpnService;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,9 +48,13 @@ import java.util.Map;
 public class MpnController {
 
     private final MpnService mpnService;
+    private final PartPermissionGuard partPermissionGuard;
 
-    public MpnController(MpnService mpnService) {
+    private static final String DENY_EDIT = "没有权限对该零件执行 EDIT 操作";
+
+    public MpnController(MpnService mpnService, PartPermissionGuard partPermissionGuard) {
         this.mpnService = mpnService;
+        this.partPermissionGuard = partPermissionGuard;
     }
 
     // ==================== 制造商 ====================
@@ -172,6 +177,9 @@ public class MpnController {
 
     @PostMapping("/aml")
     public ApiResponse<PartAml> createAml(@RequestBody PartAml aml) {
+        if (!partPermissionGuard.canEditPart(aml == null ? null : aml.getPartOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             return ApiResponse.ok(mpnService.createAml(aml));
         } catch (IllegalStateException e) {
@@ -183,6 +191,9 @@ public class MpnController {
 
     @PutMapping("/aml/{oid}")
     public ApiResponse<PartAml> updateAml(@PathVariable String oid, @RequestBody PartAml patch) {
+        if (!partPermissionGuard.canEditAml(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             return ApiResponse.ok(mpnService.updateAml(oid, patch));
         } catch (IllegalArgumentException e) {
@@ -196,6 +207,9 @@ public class MpnController {
 
     @DeleteMapping("/aml/{oid}")
     public ApiResponse<Void> deleteAml(@PathVariable String oid) {
+        if (!partPermissionGuard.canEditAml(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             mpnService.deleteAml(oid);
             return ApiResponse.ok(null);
@@ -208,6 +222,9 @@ public class MpnController {
 
     @PostMapping("/avl")
     public ApiResponse<PartAvl> createAvl(@RequestBody PartAvl avl) {
+        if (!partPermissionGuard.canEditAml(avl == null ? null : avl.getAmlOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             return ApiResponse.ok(mpnService.createAvl(avl));
         } catch (IllegalStateException e) {
@@ -219,6 +236,9 @@ public class MpnController {
 
     @PutMapping("/avl/{oid}")
     public ApiResponse<PartAvl> updateAvl(@PathVariable String oid, @RequestBody PartAvl patch) {
+        if (!partPermissionGuard.canEditAvl(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             return ApiResponse.ok(mpnService.updateAvl(oid, patch));
         } catch (IllegalArgumentException e) {
@@ -232,6 +252,9 @@ public class MpnController {
 
     @DeleteMapping("/avl/{oid}")
     public ApiResponse<Void> deleteAvl(@PathVariable String oid) {
+        if (!partPermissionGuard.canEditAvl(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             mpnService.deleteAvl(oid);
             return ApiResponse.ok(null);

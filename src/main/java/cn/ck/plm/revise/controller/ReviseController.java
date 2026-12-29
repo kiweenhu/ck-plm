@@ -6,6 +6,8 @@ package cn.ck.plm.revise.controller;
 
 import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
 import cn.ck.plm.revise.service.impl.ReviseOperationServiceImpl;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,6 +39,7 @@ public class ReviseController {
      * </pre>
      */
     @PostMapping
+    @RequirePermission(action = Action.EDIT)
     public ApiResponse<Void> revise(@RequestBody Map<String, Object> body) {
         try {
             String entityType = (String) body.get("entityType");

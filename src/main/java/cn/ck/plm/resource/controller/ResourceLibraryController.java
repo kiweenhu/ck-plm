@@ -9,14 +9,18 @@ package cn.ck.plm.resource.controller;
 
 import cn.ck.plm.cls.entity.Classification;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.resource.service.api.ResourceLibraryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 企业资源库 REST 控制器。
@@ -32,9 +36,12 @@ public class ResourceLibraryController {
     private static final Logger log = LoggerFactory.getLogger(ResourceLibraryController.class);
 
     private final ResourceLibraryService resourceLibraryService;
+    private final PermissionService permissionService;
 
-    public ResourceLibraryController(ResourceLibraryService resourceLibraryService) {
+    public ResourceLibraryController(ResourceLibraryService resourceLibraryService,
+                                     PermissionService permissionService) {
         this.resourceLibraryService = resourceLibraryService;
+        this.permissionService = permissionService;
     }
 
     /** 查询指定资源库绑定的分类根节点及其子树（未绑定时 data 为 null） */
@@ -107,8 +114,29 @@ public class ResourceLibraryController {
             oids = List.of(categoryOids.split(","));
         }
         Map<String, Object> result = new HashMap<>();
-        result.put("items", resourceLibraryService.findItems(resourceCode, oids, keyword));
+        List<Map<String, Object>> items = resourceLibraryService.findItems(resourceCode, oids, keyword);
+        result.put("items", filterVisible(items));
         result.put("context", resourceLibraryService.getResourceContext(resourceCode));
         return ApiResponse.ok(result);
+    }
+
+    /** 读侧可见性过滤：容器权限开启时只保留「所属容器 + 对象类型」对当前用户可见的对象。 */
+    private List<Map<String, Object>> filterVisible(List<Map<String, Object>> items) {
+        if (items == null || items.isEmpty()) {
+            return items;
+        }
+        java.util.function.BiPredicate<String, String> access =
+                permissionService.containerObjectAccess(Action.READ);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> item : items) {
+            Object containerOid = item == null ? null : item.get("containerOid");
+            Object typeCode = item == null ? null : item.get("typeDefinitionCode");
+            if (containerOid instanceof String
+                    && access.test((String) containerOid,
+                    typeCode instanceof String ? (String) typeCode : null)) {
+                result.add(item);
+            }
+        }
+        return result;
     }
 }

@@ -8,11 +8,16 @@
 package cn.ck.plm.resource.controller;
 
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.resource.service.api.TechDocService;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 企业资源库-技术文档知识库 REST 控制器。
@@ -30,9 +35,11 @@ import java.util.Map;
 public class TechDocController {
 
     private final TechDocService techDocService;
+    private final PermissionService permissionService;
 
-    public TechDocController(TechDocService techDocService) {
+    public TechDocController(TechDocService techDocService, PermissionService permissionService) {
         this.techDocService = techDocService;
+        this.permissionService = permissionService;
     }
 
     /** 技术文档库归属上下文（containerOid / containerType / containerCode / containerName / stageOid） */
@@ -52,8 +59,29 @@ public class TechDocController {
             @RequestParam(required = false) String folderOid,
             @RequestParam(required = false) String keyword) {
         Map<String, Object> result = new HashMap<>();
-        result.put("items", techDocService.findItems(folderOid, keyword));
+        List<Map<String, Object>> items = techDocService.findItems(folderOid, keyword);
+        result.put("items", filterVisible(items));
         result.put("context", techDocService.getResourceContext());
         return ApiResponse.ok(result);
+    }
+
+    /** 读侧可见性过滤：容器权限开启时只保留「所属容器 + 对象类型」对当前用户可见的文档。 */
+    private List<Map<String, Object>> filterVisible(List<Map<String, Object>> items) {
+        if (items == null || items.isEmpty()) {
+            return items;
+        }
+        java.util.function.BiPredicate<String, String> access =
+                permissionService.containerObjectAccess(Action.READ);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> item : items) {
+            Object containerOid = item == null ? null : item.get("containerOid");
+            Object typeCode = item == null ? null : item.get("typeDefinitionCode");
+            if (containerOid instanceof String
+                    && access.test((String) containerOid,
+                    typeCode instanceof String ? (String) typeCode : null)) {
+                result.add(item);
+            }
+        }
+        return result;
     }
 }

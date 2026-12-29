@@ -8,6 +8,7 @@
 package cn.ck.plm.product.service.impl;
 
 import cn.ck.plm.base.util.UserContext;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.iam.entity.Role;
 import cn.ck.plm.iam.entity.User;
 import cn.ck.plm.iam.mapper.RoleMapper;
@@ -92,27 +93,27 @@ public class ProductTeamRoleResolver {
     private final ProductModelMapper productModelMapper;
     private final RoleMapper roleMapper;
     private final UserMapper userMapper;
-    private final ProductTeamVisibility teamVisibility;
+    private final PermissionService permissionService;
 
     public ProductTeamRoleResolver(TeamMemberMapper teamMemberMapper,
                                    ProductLineMapper productLineMapper,
                                    ProductModelMapper productModelMapper,
                                    RoleMapper roleMapper,
                                    UserMapper userMapper,
-                                   ProductTeamVisibility teamVisibility) {
+                                   PermissionService permissionService) {
         this.teamMemberMapper = teamMemberMapper;
         this.productLineMapper = productLineMapper;
         this.productModelMapper = productModelMapper;
         this.roleMapper = roleMapper;
         this.userMapper = userMapper;
-        this.teamVisibility = teamVisibility;
+        this.permissionService = permissionService;
     }
 
     // ==================== 基础查询 ====================
 
-    /** 当前用户是否管理员（豁免一切项目级权限判定） */
+    /** 当前用户是否管理员（豁免一切项目级权限判定）—— 统一由 PermissionService 判定 */
     public boolean isAdmin() {
-        return teamVisibility.isAdmin();
+        return permissionService.isAdmin();
     }
 
     /**
@@ -139,39 +140,22 @@ public class ProductTeamRoleResolver {
      * 我在该归属单元（系列 / 型号）下的团队角色**中文名**集合（未登录 / 不在团队 → 空集）。
      */
     public Set<String> myRoleNamesUnder(String ownerOid) {
-        String username = currentUsername();
-        if (username == null || ownerOid == null || ownerOid.trim().isEmpty()) {
+        if (ownerOid == null || ownerOid.trim().isEmpty()) {
             return Set.of();
         }
-        Set<String> names = new LinkedHashSet<>();
-        for (String teamOid : teamOidsOfOwner(ownerOid.trim())) {
-            for (TeamMember member : safeMembers(teamOid)) {
-                if (member != null && username.equals(member.getUserId())
-                        && member.getRoleName() != null && !member.getRoleName().trim().isEmpty()) {
-                    names.add(member.getRoleName().trim());
-                }
-            }
-        }
-        return names;
+        Set<String> names = permissionService.myRoleNamesUnder(ownerOid.trim());
+        return names == null ? Set.of() : names;
     }
 
     /**
      * 我在该归属单元下的团队角色**编码**集合（中文名经 {@code ck_role} 映射；映射不到的丢弃）。
      */
     public Set<String> myRoleCodesUnder(String ownerOid) {
-        Set<String> names = myRoleNamesUnder(ownerOid);
-        if (names.isEmpty()) {
+        if (ownerOid == null || ownerOid.trim().isEmpty()) {
             return Set.of();
         }
-        Map<String, String> nameToCode = roleNameToCode();
-        Set<String> codes = new LinkedHashSet<>();
-        for (String name : names) {
-            String code = nameToCode.get(name);
-            if (code != null && !code.isEmpty()) {
-                codes.add(code);
-            }
-        }
-        return codes;
+        Set<String> codes = permissionService.myRoleCodesUnder(ownerOid.trim());
+        return codes == null ? Set.of() : codes;
     }
 
     // ==================== 三件事的权限判定 ====================

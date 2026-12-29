@@ -14,15 +14,21 @@ import cn.ck.plm.cad.dto.ContainerCadModelVO;
 import cn.ck.plm.cad.entity.CadVisualization;
 import cn.ck.plm.cad.service.api.CadConvertService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 
 /**
  * CAD 轻量化转换的对外接口。
@@ -40,9 +46,15 @@ import java.util.Map;
 public class CadVisualizationController {
 
     private final CadConvertService convertService;
+    private final PermissionService permissionService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
-    public CadVisualizationController(CadConvertService convertService) {
+    public CadVisualizationController(CadConvertService convertService,
+                                      PermissionService permissionService,
+                                      EngDocumentPermissionGuard engDocGuard) {
         this.convertService = convertService;
+        this.permissionService = permissionService;
+        this.engDocGuard = engDocGuard;
     }
 
     /** 转换器是否可用 —— 前端据此决定要不要显示 3D 入口 */
@@ -65,6 +77,9 @@ public class CadVisualizationController {
         if (iterationOid == null || ckfileOid == null) {
             return ApiResponse.fail(400, "缺少 engDocIterationOid 或 sourceCkfileOid");
         }
+        if (!engDocGuard.canIteration(iterationOid, Action.EDIT)) {
+            return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
+        }
         try {
             return ApiResponse.ok(convertService.submit(iterationOid, ckfileOid));
         } catch (IllegalArgumentException e) {
@@ -77,6 +92,9 @@ public class CadVisualizationController {
     /** 查某迭代最近一次转换（前端轮询入口） */
     @GetMapping("/latest")
     public ApiResponse<CadVisualization> latest(@RequestParam String engDocIterationOid) {
+        if (!engDocGuard.canIteration(engDocIterationOid, Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该工程数据的轻量化记录");
+        }
         CadVisualization record = convertService.getLatest(engDocIterationOid);
         return ApiResponse.ok(record);
     }
@@ -90,7 +108,19 @@ public class CadVisualizationController {
      */
     @GetMapping("/models")
     public ApiResponse<List<ContainerCadModelVO>> models(@RequestParam String containerOid) {
-        return ApiResponse.ok(convertService.listModelsByContainer(containerOid));
+        List<ContainerCadModelVO> models = convertService.listModelsByContainer(containerOid);
+        if (models == null || models.isEmpty()) {
+            return ApiResponse.ok(models);
+        }
+        BiPredicate<String, String> access = permissionService.containerObjectAccess(Action.READ);
+        List<ContainerCadModelVO> visible = new ArrayList<>();
+        for (ContainerCadModelVO model : models) {
+            if (model != null && model.getContainerOid() != null
+                    && access.test(model.getContainerOid(), model.getTypeDefinitionCode())) {
+                visible.add(model);
+            }
+        }
+        return ApiResponse.ok(visible);
     }
 
     /**
@@ -114,6 +144,13 @@ public class CadVisualizationController {
      */
     @GetMapping("/models/package")
     public ResponseEntity<byte[]> packageModels(@RequestParam String containerOid) {
+        // 打包下载的是工程数据源文件：需要该容器下 ENG_DOCUMENT 的 DOWNLOAD 权限（VIEWER 只读不可下载）
+        if (!permissionService.canOnContainerType(containerOid, "ENG_DOCUMENT", Action.DOWNLOAD)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("{\"code\":403,\"message\":\"没有权限下载数模文件\",\"data\":null}"
+                            .getBytes(StandardCharsets.UTF_8));
+        }
         byte[] zip;
         try {
             zip = convertService.packageModels(containerOid);
@@ -141,6 +178,13 @@ public class CadVisualizationController {
      */
     @PostMapping("/convert-batch")
     public ApiResponse<CadConvertBatchResultVO> convertBatch(@RequestBody List<CadConvertBatchItem> items) {
+        if (items != null) {
+            for (CadConvertBatchItem item : items) {
+                if (item != null && !engDocGuard.canIteration(item.getIterationOid(), Action.EDIT)) {
+                    return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
+                }
+            }
+        }
         try {
             return ApiResponse.ok(convertService.submitBatch(items));
         } catch (IllegalArgumentException e) {
@@ -153,6 +197,9 @@ public class CadVisualizationController {
      */
     @PostMapping("/{oid}/cancel")
     public ApiResponse<Object> cancel(@PathVariable String oid) {
+        if (!engDocGuard.canVisualization(oid, Action.EDIT)) {
+            return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
+        }
         try {
             return ApiResponse.ok(convertService.cancel(oid));
         } catch (IllegalArgumentException e) {
@@ -186,12 +233,18 @@ public class CadVisualizationController {
         if (record == null) {
             return ApiResponse.fail(404, "转换记录不存在");
         }
+        if (!engDocGuard.canVisualization(oid, Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该工程数据的轻量化记录");
+        }
         return ApiResponse.ok(record);
     }
 
     /** 重新转换（失败后手动再试） */
     @PostMapping("/{oid}/retry")
     public ApiResponse<Object> retry(@PathVariable String oid) {
+        if (!engDocGuard.canVisualization(oid, Action.EDIT)) {
+            return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
+        }
         try {
             return ApiResponse.ok(convertService.retry(oid));
         } catch (IllegalArgumentException e) {

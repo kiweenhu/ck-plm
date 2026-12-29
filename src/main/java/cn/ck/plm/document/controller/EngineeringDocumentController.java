@@ -15,6 +15,9 @@ import cn.ck.plm.document.entity.EngineeringDocument;
 import cn.ck.plm.document.entity.EngineeringDocumentIteration;
 import cn.ck.plm.document.service.api.EngineeringDocumentService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import cn.ck.plm.softtype.service.api.IBADataService;
 import cn.ck.plm.softtype.service.api.SoftTypeInstanceService;
 import cn.ck.plm.softtype.service.impl.IbaDataSupport;
@@ -25,6 +28,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * 工程数据（EngineeringDocument）REST API 控制器 —— 参照 Windchill {@code EPMDocument}。
@@ -70,6 +75,7 @@ public class EngineeringDocumentController {
     private final ObjectMapper objectMapper;
     private final SoftTypeInstanceService softTypeInstanceService;
     private final OperationActivityRecorder activityRecorder;
+    private final PermissionService permissionService;
 
     public EngineeringDocumentController(EngineeringDocumentService engDocumentService,
                                          IBADataService ibaDataService,
@@ -78,7 +84,8 @@ public class EngineeringDocumentController {
                                          ClsIbaDataSupport clsIbaDataSupport,
                                          ObjectMapper objectMapper,
                                          SoftTypeInstanceService softTypeInstanceService,
-                                         OperationActivityRecorder activityRecorder) {
+                                         OperationActivityRecorder activityRecorder,
+                                         PermissionService permissionService) {
         this.engDocumentService = engDocumentService;
         this.ibaDataService = ibaDataService;
         this.clsIbaDataService = clsIbaDataService;
@@ -87,12 +94,14 @@ public class EngineeringDocumentController {
         this.objectMapper = objectMapper;
         this.softTypeInstanceService = softTypeInstanceService;
         this.activityRecorder = activityRecorder;
+        this.permissionService = permissionService;
     }
 
     // ==================== 更新 ====================
 
     /** 更新工程数据（主数据 + 迭代级 CAD 属性 + 分类 IBA + 实体 IBA） */
     @PutMapping("/{oid}")
+    @RequirePermission(action = Action.EDIT, objectType = "ENG_DOCUMENT")
     public ApiResponse<EngineeringDocument> update(@PathVariable String oid,
                                                    @RequestBody Map<String, Object> body) {
         try {
@@ -112,6 +121,7 @@ public class EngineeringDocumentController {
 
     /** 重命名工程数据 */
     @PutMapping("/{oid}/rename")
+    @RequirePermission(action = Action.EDIT, objectType = "ENG_DOCUMENT")
     public ApiResponse<EngineeringDocument> rename(@PathVariable String oid,
                                                    @RequestBody Map<String, Object> body) {
         try {
@@ -131,6 +141,7 @@ public class EngineeringDocumentController {
 
     /** 移动工程数据到新的容器/阶段/文件夹位置 */
     @PutMapping("/{oid}/move")
+    @RequirePermission(action = Action.EDIT, objectType = "ENG_DOCUMENT", checkTargetContainer = true)
     public ApiResponse<EngineeringDocument> move(@PathVariable String oid,
                                                  @RequestBody Map<String, Object> body) {
         try {
@@ -152,6 +163,7 @@ public class EngineeringDocumentController {
 
     /** 删除工程数据（含全部子版本） */
     @DeleteMapping("/{oid}")
+    @RequirePermission(action = Action.DELETE, objectType = "ENG_DOCUMENT")
     public ApiResponse<Void> delete(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -168,6 +180,7 @@ public class EngineeringDocumentController {
 
     /** 删除工程数据的最新小版本（仅删除最新 iteration） */
     @DeleteMapping("/{oid}/latest-iteration")
+    @RequirePermission(action = Action.DELETE, objectType = "ENG_DOCUMENT")
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -184,6 +197,7 @@ public class EngineeringDocumentController {
 
     /** 新建视图版本（创建新的大版本 revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
+    @RequirePermission(action = Action.EDIT, objectType = "ENG_DOCUMENT")
     public ApiResponse<Void> newViewVersion(@PathVariable String oid) {
         try {
             Object detail = detailForLog(oid);
@@ -235,6 +249,7 @@ public class EngineeringDocumentController {
      * 避免「封装/图符列表点详情」与「统一入口读详情」出现字段差异。
      */
     @GetMapping("/{oid}")
+    @RequirePermission(action = Action.READ, objectType = "ENG_DOCUMENT")
     public ApiResponse<Map<String, Object>> getByOid(@PathVariable String oid,
                                                      @RequestParam(required = false) String iterationOid) {
         Map<String, Object> params = new HashMap<>();
@@ -267,7 +282,8 @@ public class EngineeringDocumentController {
             } else {
                 return ApiResponse.fail(400, "请提供 containerOid 或 folderOid 参数");
             }
-            return ApiResponse.ok(docs);
+            return ApiResponse.ok(filterVisible(docs, EngineeringDocument::getContainerOid,
+                    EngineeringDocument::getTypeDefinitionCode));
         } catch (Exception e) {
             return ApiResponse.fail(500, "查询工程数据失败: " + e.getMessage());
         }
@@ -277,7 +293,9 @@ public class EngineeringDocumentController {
     @GetMapping("/folder-details")
     public ApiResponse<List<EngineeringDocumentVO>> listFolderDetails(@RequestParam String folderOid) {
         try {
-            return ApiResponse.ok(engDocumentService.findVOsByFolder(folderOid));
+            return ApiResponse.ok(filterVisible(engDocumentService.findVOsByFolder(folderOid),
+                    EngineeringDocumentVO::getContainerOid,
+                    EngineeringDocumentVO::getTypeDefinitionCode));
         } catch (Exception e) {
             return ApiResponse.fail(500, "查询工程数据详情失败: " + e.getMessage());
         }
@@ -294,7 +312,9 @@ public class EngineeringDocumentController {
     public ApiResponse<List<EngineeringDocumentVO>> listVOsByType(
             @RequestParam String typeDefinitionCode) {
         try {
-            return ApiResponse.ok(engDocumentService.findVOsByType(typeDefinitionCode));
+            return ApiResponse.ok(filterVisible(engDocumentService.findVOsByType(typeDefinitionCode),
+                    EngineeringDocumentVO::getContainerOid,
+                    EngineeringDocumentVO::getTypeDefinitionCode));
         } catch (Exception e) {
             return ApiResponse.fail(500, "查询工程数据详情失败: " + e.getMessage());
         }
@@ -302,6 +322,7 @@ public class EngineeringDocumentController {
 
     /** 查询历史版本（所有子版本），附加主对象 clsOid、实体 IBA 与迭代级分类 IBA 属性值 */
     @GetMapping("/{oid}/iterations")
+    @RequirePermission(action = Action.READ, objectType = "ENG_DOCUMENT")
     public ApiResponse<List<Map<String, Object>>> iterations(@PathVariable String oid) {
         List<EngineeringDocumentIteration> iterations = engDocumentService.findIterationsByMaster(oid);
         EngineeringDocument master = engDocumentService.findByOid(oid);
@@ -321,4 +342,25 @@ public class EngineeringDocumentController {
         }
         return ApiResponse.ok(result);
     }
+
+    /**
+     * 读侧可见性过滤（P2）：按「容器 + 对象类型编码」过滤列表；开关关闭或管理员不限。
+     */
+    private <T> List<T> filterVisible(List<T> items, Function<T, String> containerGetter,
+                                      Function<T, String> typeCodeGetter) {
+        if (items == null || items.isEmpty()) {
+            return items;
+        }
+        java.util.function.BiPredicate<String, String> access =
+                permissionService.containerObjectAccess(Action.READ);
+        List<T> result = new ArrayList<>();
+        for (T item : items) {
+            String containerOid = containerGetter.apply(item);
+            if (containerOid != null && access.test(containerOid, typeCodeGetter.apply(item))) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
 }

@@ -12,10 +12,15 @@ import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.ecad.dto.BomSyncItem;
 import cn.ck.plm.ecad.dto.BomSyncResult;
 import cn.ck.plm.ecad.entity.EcadDesignInstance;
+import cn.ck.plm.ecad.entity.EcadProject;
 import cn.ck.plm.ecad.entity.EcadSchematic;
 import cn.ck.plm.ecad.entity.EcadSchematicIteration;
+import cn.ck.plm.ecad.mapper.EcadProjectMapper;
 import cn.ck.plm.ecad.service.api.EcadSchematicService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
@@ -45,17 +50,60 @@ public class EcadSchematicController {
 
     private final EcadSchematicService schematicService;
     private final OperationActivityRecorder activityRecorder;
+    private final PermissionService permissionService;
+    private final EcadProjectMapper ecadProjectMapper;
 
     public EcadSchematicController(EcadSchematicService schematicService,
-                                   OperationActivityRecorder activityRecorder) {
+                                   OperationActivityRecorder activityRecorder,
+                                   PermissionService permissionService,
+                                   EcadProjectMapper ecadProjectMapper) {
         this.schematicService = schematicService;
         this.activityRecorder = activityRecorder;
+        this.permissionService = permissionService;
+        this.ecadProjectMapper = ecadProjectMapper;
+    }
+
+    /** 原理图所属容器口径与 EcadEngDocSync.resolveContainer 保持一致 */
+    private String resolveContainerOid(String projectId) {
+        if (projectId == null || projectId.isBlank()) {
+            return null;
+        }
+        String candidate = projectId;
+        EcadProject project = ecadProjectMapper.selectByOid(projectId);
+        if (project != null && project.getRelatedProduct() != null && !project.getRelatedProduct().isBlank()) {
+            candidate = project.getRelatedProduct();
+        }
+        return candidate;
+    }
+
+    private String checkCreatePermission(String projectId) {
+        if (!permissionService.isContainerPermissionEnabled() || permissionService.isSystemPrincipal()) {
+            return null;
+        }
+        String userOid = permissionService.currentUserOid();
+        if (userOid == null) {
+            return "无法识别当前用户，无权执行该操作";
+        }
+        if (permissionService.isAdmin(userOid)) {
+            return null;
+        }
+        String containerOid = resolveContainerOid(projectId);
+        if (containerOid == null || containerOid.isBlank()) {
+            return "缺少目标容器，仅管理员可执行该操作";
+        }
+        return permissionService.canOnContainerType(containerOid, "ENG_DOCUMENT", Action.CREATE)
+                ? null : "没有权限在该容器中创建工程数据";
     }
 
     /** 创建原理图对象（挂在设计项目下；number 为空自动生成） */
     @PostMapping
     public ApiResponse<EcadSchematic> create(@RequestBody EcadSchematic schematic,
                                              @RequestParam(required = false) String projectId) {
+        String denied = checkCreatePermission(projectId != null && !projectId.isBlank()
+                ? projectId : schematic.getProjectOid());
+        if (denied != null) {
+            return ApiResponse.fail(403, denied);
+        }
         try {
             if (projectId != null && !projectId.isBlank()) {
                 schematic.setProjectOid(projectId);
@@ -71,6 +119,7 @@ public class EcadSchematicController {
 
     /** 原理图详情 */
     @GetMapping("/{oid}")
+    @RequirePermission(action = Action.READ, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematic> get(@PathVariable String oid) {
         try {
             return ApiResponse.ok(schematicService.findByOid(oid));
@@ -99,6 +148,7 @@ public class EcadSchematicController {
 
     /** 最新迭代 */
     @GetMapping("/{oid}/iterations/latest")
+    @RequirePermission(action = Action.READ, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematicIteration> latestIteration(@PathVariable String oid) {
         try {
             return ApiResponse.ok(schematicService.latestIteration(oid));
@@ -112,6 +162,7 @@ public class EcadSchematicController {
 
     /** 版本历史 */
     @GetMapping("/{oid}/iterations")
+    @RequirePermission(action = Action.READ, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<List<EcadSchematicIteration>> iterations(@PathVariable String oid) {
         try {
             return ApiResponse.ok(schematicService.listIterations(oid));
@@ -125,6 +176,7 @@ public class EcadSchematicController {
 
     /** 检出 */
     @PostMapping("/{oid}/checkout")
+    @RequirePermission(action = Action.CHECKOUT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematicIteration> checkout(@PathVariable String oid,
                                                         @RequestBody(required = false) CheckoutBody body) {
         try {
@@ -142,6 +194,7 @@ public class EcadSchematicController {
 
     /** 检入 */
     @PostMapping("/{oid}/checkin")
+    @RequirePermission(action = Action.CHECKOUT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematicIteration> checkin(@PathVariable String oid) {
         try {
             return ApiResponse.ok(schematicService.checkin(oid, UserContext.get()));
@@ -157,6 +210,7 @@ public class EcadSchematicController {
 
     /** 取消检出 */
     @PostMapping("/{oid}/undo-checkout")
+    @RequirePermission(action = Action.CHECKOUT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<Void> undoCheckout(@PathVariable String oid) {
         try {
             schematicService.undoCheckout(oid, UserContext.get());
@@ -173,6 +227,7 @@ public class EcadSchematicController {
 
     /** 新建大版本 */
     @PostMapping("/{oid}/revisions")
+    @RequirePermission(action = Action.EDIT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematicIteration> newRevision(@PathVariable String oid) {
         try {
             EcadSchematicIteration iteration = schematicService.newRevision(oid, UserContext.get());
@@ -190,6 +245,7 @@ public class EcadSchematicController {
 
     /** 上传 .DSN 设计文件（须已检出） */
     @PostMapping("/{oid}/dsn")
+    @RequirePermission(action = Action.EDIT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<EcadSchematicIteration> uploadDsn(@PathVariable String oid,
                                                          @RequestParam("file") MultipartFile file,
                                                          @RequestParam(required = false) Integer sheetCount,
@@ -210,8 +266,9 @@ public class EcadSchematicController {
         }
     }
 
-    /** BOM 同步（Capture BOM 行 → 设计实例，返回差异） */
+    /** BOM 同步（Capture 行 → 设计实例，返回差异） */
     @PostMapping("/{oid}/bom-sync")
+    @RequirePermission(action = Action.EDIT, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<BomSyncResult> bomSync(@PathVariable String oid,
                                               @RequestBody List<BomSyncItem> items) {
         try {
@@ -226,6 +283,7 @@ public class EcadSchematicController {
 
     /** 设计实例（当前同步状态） */
     @GetMapping("/{oid}/instances")
+    @RequirePermission(action = Action.READ, objectType = "ECAD_SCHEMATIC")
     public ApiResponse<List<EcadDesignInstance>> instances(@PathVariable String oid) {
         try {
             return ApiResponse.ok(schematicService.listInstances(oid));

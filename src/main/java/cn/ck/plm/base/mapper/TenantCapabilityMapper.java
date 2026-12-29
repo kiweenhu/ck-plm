@@ -27,4 +27,11 @@ public interface TenantCapabilityMapper {
 
     /** 某租户已启用的能力（供读侧与排障用） */
     List<TenantCapability> selectByTenant(@Param("tenantOid") String tenantOid);
+
+    /** 更新某租户某能力的启停状态（灰度开关） */
+    int updateEnabled(@Param("tenantOid") String tenantOid,
+                      @Param("capabilityCode") String capabilityCode,
+                      @Param("enabled") boolean enabled,
+                      @Param("updater") String updater,
+                      @Param("updatedAt") java.time.LocalDateTime updatedAt);
 }

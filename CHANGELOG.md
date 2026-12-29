@@ -1,5 +1,54 @@
 # 更新日志
 
+## [v0.7.0] - 2026-12-28
+
+**补齐 GA 的最后一块：基于系列 / 型号的权限管理** —— 权限从全局角色与散落判断收敛为「容器 × 角色 × 对象类型 → 四档权限集」，沿容器树单向继承；租户级灰度开关默认关闭。
+
+### 容器权限模型（新增）
+
+- 新增 `permission` 模块：`ContainerGrant`（`ck_container_grant`）、`PermissionService`、`PermissionInterceptor` + `@RequirePermission`、`PartPermissionGuard` / `EngDocumentPermissionGuard`
+- 四档固定权限集（`Profile`）：`VIEWER` 只读（读）、`REVIEWER` 评审（读 + 下载）、`CONTRIBUTOR` 编辑（+ 创建 / 编辑 / 检出）、`ADMIN` 管理（+ 删除）；档位与动作映射见 `RoleProfileMapping`，不提供自定义权限位
+- 授权维度：容器（产品系列 / 产品型号 / 资源库）× 容器团队角色 × 对象类型（模型定义树节点，可选「全部对象类型」）；按角色生效，不针对具体用户
+- 判定：沿容器树（系列 → 型号、资源库父子）单向继承，同一对象类型多条命中取更高档位（并集）；团队成员未显式授权默认 `VIEWER`；不在团队或链上无授权不可见；平台 / 租户管理员豁免
+- 新建产品系列 / 产品型号自动写入「产品经理 · 全部对象类型 · ADMIN」默认授权
+- 灰度开关 `CONTAINER_PERMISSION`（platform-base `capabilities.json`，`default=false`）：关闭时保持旧行为，授权数据可提前维护
+
+### 容器授权管理页（新增）
+
+- 新页面「企业组织 → 容器授权」（`ContainerGrantManager.vue`）：按容器查看 / 添加 / 移除授权；顶部为租户级「容器权限模式」开关
+- 接口 `/api/container-grants`；租户 / 平台管理员可管任意容器，容器上为 `ADMIN` 的容器管理员可管本容器
+
+### 资源库管理员清单（新增）
+
+- 新表 `ck_resource_library_admin` + `ResourceLibraryAdminController`（`/api/resource-library-admins`）+「业务配置 → 资源库配置 → 资源库管理员」页（`ResourceLibraryAdmins.vue`）
+- 清单内用户对对应资源库容器具备 `ADMIN` 档位；仅租户 / 平台管理员可维护
+
+### 前端权限体验（新增）
+
+- 系列 / 型号页页头显示「我的角色」与「我的权限 · 查看权限」弹窗（按对象类型列出档位与允许操作）
+- 操作菜单 / 按钮按档位置灰（`PartRowActionMenu`、`PartDetail`、`DocumentViewer`、资源库页面）
+- 部件 / 文档 / 工程数据 / 原理图清单与资源库树按可见容器过滤
+
+### 接口统一校验（新增）
+
+- `PermissionInterceptor` 统一拦截写接口与关键读接口，越权返回 403；`RepeatableRequestFilter` 包装请求体以读取 body 中的对象 oid
+- 附属对象（BOM 行、替代料、关联、MPN / AML / AVL、各类转换）反查主对象容器与对象类型后同口径校验
+- 覆盖范围：部件、文档、工程数据（含 ECAD 原理图）；变更单、功能架构等单据类对象暂未纳入
+
+### 改进
+
+- 系列 / 型号团队可见性与项目级角色判断（`ProductTeamVisibility` / `ProductTeamRoleResolver`）收敛到 `PermissionService`
+- 平台能力开关支持显式写入（`CapabilityService` / `TenantCapabilityMapper`），变更留有操作人记录
+- 文件存储配置按租户筛选（`FileStorageConfigService` / `FileStorageConfig.vue`）
+- 版本号更新为 `0.7.0`
+
+### 数据库变更
+
+- 新增 `ck_container_grant`（唯一索引 `uk_cgrant_container_role_object (container_oid, role_code, object_type_code)`）
+- `ck_product_line` / `ck_product_model` / `ck_resource_container` 各新增 `inherit_disabled BOOLEAN DEFAULT FALSE`
+- 新增 `ck_resource_library_admin`（唯一索引 `uk_rla_container_user (tenant_oid, container_oid, user_id)`）
+- 旧库若存在按用户的 `ck_container_grant`（`user_oid`），启动时自动去除该列并改为按角色唯一（幂等）
+
 ## [v0.6.0] - 2026-12-22
 
 **电子设计闭环：PCB 布局图进版本库** —— 原理图、PCBA、PCB 布局图三件套打通；同时补齐业务操作日志、方法论实例截止日期、检出体验与指标口径等改进。

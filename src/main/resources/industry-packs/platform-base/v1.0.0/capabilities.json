@@ -1,4 +1,11 @@
 {
-  "capabilities": [],
-  "note": "平台基础包不主张任何业务能力开关：它提供的是基础设施数据（生命周期状态、资源库树、其它行业阶段模板）。"
+  "capabilities": [
+    {
+      "code": "CONTAINER_PERMISSION",
+      "name": "容器权限（灰度）",
+      "default": false,
+      "note": "容器 × 角色 → 预设档位的对象级权限模型；按租户灰度开启，关闭时保持旧行为"
+    }
+  ],
+  "note": "平台基础包默认可关闭业务能力；CONTAINER_PERMISSION 以 default=false 声明，仅由租户管理员在「容器授权」页显式启用（灰度）"
 }

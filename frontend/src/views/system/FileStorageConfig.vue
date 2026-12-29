@@ -1,5 +1,19 @@
 <template>
   <div class="fsc-page">
+    <!-- 租户筛选：平台管理员每次只看一个租户，默认当前租户；切换后概览卡片与表格同属该租户 -->
+    <div class="fsc-filter-bar" v-if="isPlatformAdmin && tenantOptionsComputed.length > 1">
+      <span class="fsc-filter-label">当前租户：</span>
+      <a-select
+        v-model:value="selectedTenant"
+        :options="tenantOptionsComputed"
+        style="width: 360px"
+        size="small"
+        placeholder="请选择租户"
+        @change="onTenantChange"
+      />
+      <span class="fsc-filter-count" v-if="selectedTenant">{{ filteredConfigList.length }} / {{ configList.length }} 条</span>
+    </div>
+
     <!-- 存储概览卡片 -->
     <a-row :gutter="16" class="fsc-summary-row" v-if="filteredSummary.length > 0">
       <a-col :span="6" v-for="s in categorySummary" :key="s.categoryCode">
@@ -35,7 +49,7 @@
     </a-row>
 
     <!-- 配置列表 -->
-    <a-card :title="isPlatformAdmin ? '所有租户存储配置' : '文件存储配置'" class="fsc-table-card">
+    <a-card :title="cardTitle" class="fsc-table-card">
       <template #extra>
         <a-space>
           <a-tag v-if="!loading" color="default" size="small">{{ filteredConfigList.length }} 个类别</a-tag>
@@ -45,20 +59,6 @@
           </a-button>
         </a-space>
       </template>
-
-      <!-- 租户筛选 -->
-      <div class="fsc-filter-bar" v-if="isPlatformAdmin && tenantOptionsComputed.length > 1">
-        <span class="fsc-filter-label">筛选租户：</span>
-        <a-select
-          v-model:value="selectedTenant"
-          :options="tenantOptionsComputed"
-          style="width: 360px"
-          size="small"
-          placeholder="全部租户"
-          @change="onTenantChange"
-        />
-        <span class="fsc-filter-count" v-if="selectedTenant">{{ filteredConfigList.length }} / {{ configList.length }} 条</span>
-      </div>
 
       <a-table
         :columns="columns"
@@ -221,24 +221,29 @@ const summaryList = ref([])
 const selectedTenant = ref(null)
 const tenantNameMap = ref({}) // oid → 租户名称
 
-// 从配置列表中提取租户选项（优先使用租户名称）
+// 从配置列表中提取租户选项（优先使用租户名称；平台管理员每次只展示一个租户）
 const tenantOptionsComputed = computed(() => {
   const seen = new Set()
-  const options = [{ value: '', label: '全部租户' }]
+  const options = []
   configList.value.forEach(c => {
     const oid = c.tenantOid || ''
-    if (!seen.has(oid)) {
-      seen.add(oid)
-      const name = tenantNameMap.value[oid]
-      options.push({
-        value: oid,
-        label: oid === PLATFORM_TENANT_OID
-          ? '平台级（系统配置）'
-          : name ? `${name} (${oid.substring(0, 8)}...)` : `租户 ${oid.substring(0, 8)}...`
-      })
-    }
+    if (!oid || seen.has(oid)) return
+    seen.add(oid)
+    const name = tenantNameMap.value[oid]
+    options.push({
+      value: oid,
+      label: oid === PLATFORM_TENANT_OID
+        ? '平台级（系统配置）'
+        : name ? `${name} (${oid.substring(0, 8)}...)` : `租户 ${oid.substring(0, 8)}...`
+    })
   })
   return options
+})
+
+const cardTitle = computed(() => {
+  if (!isPlatformAdmin.value) return '文件存储配置'
+  const label = selectedTenant.value ? getTenantLabel(selectedTenant.value) : ''
+  return label ? `存储配置 · ${label}` : '文件存储配置'
 })
 
 function getTenantLabel(oid) {
@@ -247,24 +252,15 @@ function getTenantLabel(oid) {
   return name || (oid ? oid.substring(0, 8) + '...' : '—')
 }
 
-// 按租户过滤配置列表
+// 按租户过滤配置列表（平台管理员默认只显示一个租户）
 const filteredConfigList = computed(() => {
-  if (!isPlatformAdmin.value || !selectedTenant.value) return configList.value
-  const tenant = selectedTenant.value === PLATFORM_TENANT_OID ? PLATFORM_TENANT_OID : selectedTenant.value
-  return configList.value.filter(c => c.tenantOid === tenant)
+  if (!isPlatformAdmin.value) return configList.value
+  if (!selectedTenant.value) return []
+  return configList.value.filter(c => c.tenantOid === selectedTenant.value)
 })
 
-// 按租户过滤统计
-const filteredSummary = computed(() => {
-  if (!isPlatformAdmin.value || !selectedTenant.value) return summaryList.value
-  const tenant = selectedTenant.value === PLATFORM_TENANT_OID ? PLATFORM_TENANT_OID : selectedTenant.value
-  return summaryList.value.filter(s => {
-    const matchingConfig = configList.value.find(c =>
-      c.categoryCode === s.categoryCode && c.tenantOid === tenant
-    )
-    return !!matchingConfig
-  })
-})
+// 汇总数据由后端按所选租户返回
+const filteredSummary = computed(() => summaryList.value)
 
 const columns = computed(() => {
   const cols = [
@@ -300,14 +296,8 @@ function storageTypeColor(type) {
   return map[type] || 'default'
 }
 
-const categorySummary = computed(() => {
-  const list = isPlatformAdmin.value ? filteredSummary.value : summaryList.value
-  return list.filter(s => s.categoryCode !== 'TOTAL')
-})
-const totalSummary = computed(() => {
-  const list = isPlatformAdmin.value ? filteredSummary.value : summaryList.value
-  return list.find(s => s.categoryCode === 'TOTAL')
-})
+const categorySummary = computed(() => summaryList.value.filter(s => s.categoryCode !== 'TOTAL'))
+const totalSummary = computed(() => summaryList.value.find(s => s.categoryCode === 'TOTAL'))
 
 function usageColor(percent) {
   if (percent >= 90) return '#ff4d4f'
@@ -315,8 +305,17 @@ function usageColor(percent) {
   return '#1677ff'
 }
 
+/** 平台管理员默认选中当前租户；当前租户无配置时退回第一项 */
+function ensureSelectedTenant() {
+  const oids = tenantOptionsComputed.value.map(o => o.value)
+  if (selectedTenant.value && oids.includes(selectedTenant.value)) return
+  const own = userStore.tenantOid
+  selectedTenant.value = own && oids.includes(own) ? own : (oids[0] || null)
+}
+
 function onTenantChange() {
-  // 切换租户时重新加载统计
+  // 切换租户时只刷新该租户的统计
+  summaryList.value = []
   loadSummary()
 }
 
@@ -324,28 +323,27 @@ function onTenantChange() {
 async function loadData() {
   loading.value = true
   try {
-    const promises = [getFileStorageConfigs(), getFileStorageSummary()]
-    // 平台管理员额外加载租户名称
-    if (isPlatformAdmin.value) {
-      promises.push(getActiveTenants())
-    }
-    const results = await Promise.all(promises)
+    const requests = [getFileStorageConfigs()]
+    if (isPlatformAdmin.value) requests.push(getActiveTenants())
+    const results = await Promise.all(requests)
     if (results[0].code === 200) configList.value = results[0].data || []
-    if (results[1].code === 200) summaryList.value = results[1].data || []
     // 构建租户名称映射
-    if (isPlatformAdmin.value && results[2] && results[2].code === 200) {
-      const tenants = results[2].data || []
+    if (isPlatformAdmin.value && results[1] && results[1].code === 200) {
+      const tenants = results[1].data || []
       const map = {}
       tenants.forEach(t => { map[t.oid] = t.name || t.tenantId || '' })
       tenantNameMap.value = map
     }
+    if (isPlatformAdmin.value) ensureSelectedTenant()
+    await loadSummary()
   } catch { message.error('加载失败') }
   finally { loading.value = false }
 }
 
 async function loadSummary() {
   try {
-    const sumRes = await getFileStorageSummary()
+    const tenantOid = isPlatformAdmin.value ? selectedTenant.value : undefined
+    const sumRes = await getFileStorageSummary(tenantOid)
     if (sumRes.code === 200) summaryList.value = sumRes.data || []
   } catch { /* ignore */ }
 }

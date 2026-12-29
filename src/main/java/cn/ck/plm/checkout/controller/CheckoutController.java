@@ -12,7 +12,12 @@ import cn.ck.plm.checkout.service.impl.CheckoutOperationServiceImpl;
 import cn.ck.plm.checkout.service.impl.CheckoutPackageServiceImpl;
 import cn.ck.plm.checkout.service.impl.PcbCheckinServiceImpl;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.slf4j.Logger;
@@ -39,17 +44,23 @@ public class CheckoutController {
     private final CheckoutPackageServiceImpl packageService;
     private final CheckinWithBomServiceImpl checkinWithBomService;
     private final PcbCheckinServiceImpl pcbCheckinService;
+    private final PermissionService permissionService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
     public CheckoutController(CheckoutService checkoutService,
                               CheckoutOperationServiceImpl operationService,
                               CheckoutPackageServiceImpl packageService,
                               CheckinWithBomServiceImpl checkinWithBomService,
-                              PcbCheckinServiceImpl pcbCheckinService) {
+                              PcbCheckinServiceImpl pcbCheckinService,
+                              PermissionService permissionService,
+                              EngDocumentPermissionGuard engDocGuard) {
         this.checkoutService = checkoutService;
         this.operationService = operationService;
         this.packageService = packageService;
         this.checkinWithBomService = checkinWithBomService;
         this.pcbCheckinService = pcbCheckinService;
+        this.permissionService = permissionService;
+        this.engDocGuard = engDocGuard;
     }
 
     /** 我的检出列表 */
@@ -68,6 +79,7 @@ public class CheckoutController {
      * </pre>
      */
     @PostMapping("/checkout")
+    @RequirePermission(action = Action.CHECKOUT)
     public ApiResponse<Void> doCheckout(@RequestBody Map<String, Object> body) {
         try {
             String entityType = (String) body.get("entityType");
@@ -99,6 +111,7 @@ public class CheckoutController {
      * </pre>
      */
     @PostMapping("/checkin")
+    @RequirePermission(action = Action.CHECKOUT)
     public ApiResponse<Void> doCheckin(@RequestBody Map<String, Object> body) {
         try {
             String entityType = (String) body.get("entityType");
@@ -136,6 +149,7 @@ public class CheckoutController {
      * </pre>
      */
     @PostMapping(value = "/checkin-with-bom", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @RequirePermission(action = Action.CHECKOUT)
     public ApiResponse<Map<String, Object>> checkinWithBom(
             @RequestParam("entityType") String entityType,
             @RequestParam("entityOid") String entityOid,
@@ -195,6 +209,10 @@ public class CheckoutController {
             @RequestParam("brd") MultipartFile brd,
             @RequestParam(value = "ipc", required = false) MultipartFile ipc,
             @RequestParam(value = "pdf", required = false) MultipartFile pdf) {
+        String denied = checkPcbCheckinPermission(engDocumentOid, containerOid);
+        if (denied != null) {
+            return ApiResponse.fail(403, denied);
+        }
         try {
             return ApiResponse.ok(pcbCheckinService.checkinPcb(
                     engDocumentOid, name, description,
@@ -223,6 +241,7 @@ public class CheckoutController {
      * </pre>
      */
     @PostMapping("/undo-checkout")
+    @RequirePermission(action = Action.CHECKOUT)
     public ApiResponse<Void> undoCheckout(@RequestBody Map<String, Object> body) {
         try {
             String entityType = (String) body.get("entityType");
@@ -245,6 +264,34 @@ public class CheckoutController {
     }
 
     /**
+     * PCB 检入的权限校验（统一入口注解无法覆盖「已有对象 vs 新建对象」两种入参形态，这里显式判定）。
+     * 返回 null 表示放行；否则返回拒绝原因。
+     */
+    private String checkPcbCheckinPermission(String engDocumentOid, String containerOid) {
+        if (!permissionService.isContainerPermissionEnabled() || permissionService.isSystemPrincipal()) {
+            return null;
+        }
+        String userOid = permissionService.currentUserOid();
+        if (userOid == null) {
+            return "无法识别当前用户，无权执行该操作";
+        }
+        if (permissionService.isAdmin(userOid)) {
+            return null;
+        }
+        boolean blankEngDoc = engDocumentOid == null || engDocumentOid.trim().isEmpty();
+        if (!blankEngDoc) {
+            return permissionService.can(userOid, engDocumentOid.trim(), "ENG_DOCUMENT", Action.CHECKOUT)
+                    ? null : "没有权限检出/检入该工程数据";
+        }
+        boolean blankContainer = containerOid == null || containerOid.trim().isEmpty();
+        if (blankContainer) {
+            return "缺少目标容器，仅管理员可执行该操作";
+        }
+        return permissionService.canOnContainer(userOid, containerOid.trim(), Action.CREATE)
+                ? null : "没有权限在目标容器中创建对象";
+    }
+
+    /**
      * 按插件传来的 ckfile oid 清单打包数模源文件（STORE zip + manifest.json）。
      *
      * <pre>
@@ -257,6 +304,17 @@ public class CheckoutController {
         try {
             @SuppressWarnings("unchecked")
             List<String> oids = (List<String>) body.get("oids");
+            if (oids != null) {
+                for (String oid : oids) {
+                    if (!engDocGuard.canDownloadCkfile(oid)) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .body(out -> out.write(
+                                        "{\"code\":403,\"message\":\"没有权限下载所选文件\",\"data\":null}"
+                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    }
+                }
+            }
             CheckoutPackageServiceImpl.PackagePlan plan = packageService.preparePackage(oids);
             if (plan == null) {
                 return ResponseEntity.notFound().build();

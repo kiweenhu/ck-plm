@@ -49,6 +49,11 @@
         </a-spin>
       </a-tab-pane>
 
+      <!-- 页签二：资源库管理员清单（各资源库的管理员用户，具备该资源库的管理员级内容权限） -->
+      <a-tab-pane key="admins" tab="资源库管理员">
+        <ResourceLibraryAdmins />
+      </a-tab-pane>
+
       <!-- 页签二：通用件阈值配置（从左侧导航搬进来的整页）—— 对应 GEN_PART_QUALIFY 能力 -->
       <a-tab-pane v-if="has('GEN_PART_QUALIFY')" key="genpart" tab="通用件阈值配置">
         <GenPartThresholdConfig />
@@ -75,6 +80,7 @@ import {
 } from '@/api'
 import GenPartThresholdConfig from '@/views/system/GenPartThresholdConfig.vue'
 import StdPartInboundConfig from '@/views/system/StdPartInboundConfig.vue'
+import ResourceLibraryAdmins from '@/views/system/ResourceLibraryAdmins.vue'
 
 /** 当前页签：category = 资源库分类绑定；genpart = 通用件阈值配置 */
 const activeTab = ref('category')

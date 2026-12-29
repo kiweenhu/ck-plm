@@ -91,17 +91,21 @@ public class ProcessInstanceController {
     private final ProcessNodeLogService nodeLogService;
     /** 通用件认定阈值闸门（防绕过：前端可改，发起接口必须自己判） */
     private final GenPartEligibilityService genPartEligibilityService;
+    /** 容器权限：发起流程时对关联业务对象逐个校验 EDIT */
+    private final cn.ck.plm.permission.service.api.PermissionService permissionService;
 
     public ProcessInstanceController(ProcessService workflowService,
                                      ProcessStartOptionService startOptionService,
                                      ProcessEntitySetService entitySetService,
                                      ProcessNodeLogService nodeLogService,
-                                     GenPartEligibilityService genPartEligibilityService) {
+                                     GenPartEligibilityService genPartEligibilityService,
+                                     cn.ck.plm.permission.service.api.PermissionService permissionService) {
         this.workflowService = workflowService;
         this.startOptionService = startOptionService;
         this.entitySetService = entitySetService;
         this.nodeLogService = nodeLogService;
         this.genPartEligibilityService = genPartEligibilityService;
+        this.permissionService = permissionService;
     }
 
     /** 运行中流程实例（本租户全部） */
@@ -370,6 +374,13 @@ public class ProcessInstanceController {
             RETIRED_BUSINESS_VARIABLES.forEach(variables::remove);
 
             List<Map<String, Object>> entityInputs = entityInputsOf(body);
+            // 逐个关联对象校验容器权限 EDIT（VIEWER 等只读档位不可发起流程；开关关闭 / 管理员自动放行）
+            for (Map<String, Object> input : entityInputs) {
+                if (!permissionService.can(str(input, "entityOid"), str(input, "typeCode"),
+                        cn.ck.plm.permission.model.Action.EDIT)) {
+                    return ApiResponse.fail(403, "没有权限对关联对象执行 EDIT 操作，无法发起流程");
+                }
+            }
             List<ProcessEntitySet> links = new ArrayList<>(entityInputs.size());
             List<Map<String, Object>> entries = new ArrayList<>(entityInputs.size());
             // 通用件阈值闸门按"配置绑定的流程模板"识别（不硬编码流程 key）；

@@ -11,6 +11,7 @@ import cn.ck.plm.bom.dto.BomSnapshotCompareVO;
 import cn.ck.plm.bom.entity.BomSnapshot;
 import cn.ck.plm.bom.service.api.BomSnapshotService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,11 +37,17 @@ public class BomSnapshotController {
     @Autowired
     private BomSnapshotService bomSnapshotService;
 
+    @Autowired
+    private PartPermissionGuard partPermissionGuard;
+
     /** 新增快照：body = {iterationOid, name, remark} */
     @PostMapping
     public ApiResponse<BomSnapshot> create(@RequestBody Map<String, Object> body) {
         String iterationOid = str(body.get("iterationOid"));
         String name = str(body.get("name"));
+        if (!partPermissionGuard.canEditIteration(iterationOid)) {
+            return ApiResponse.fail(403, "没有权限对该零件执行 EDIT 操作");
+        }
         try {
             BomSnapshot snapshot = bomSnapshotService.createSnapshot(iterationOid, name, str(body.get("remark")));
             // 快照明细不回传：前端只需要 oid / 名称 / 行数
@@ -98,6 +105,9 @@ public class BomSnapshotController {
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        if (!partPermissionGuard.canEditBomSnapshot(oid)) {
+            return ApiResponse.fail(403, "没有权限对该零件执行 EDIT 操作");
+        }
         try {
             bomSnapshotService.delete(oid);
             return ApiResponse.ok();

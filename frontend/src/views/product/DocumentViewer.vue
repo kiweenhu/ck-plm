@@ -100,17 +100,15 @@
         <a-spin :tip="officeLoading ? officeLoadTip : '正在加载文件...'" />
         <div v-if="officeLoading && ckFile" style="margin-top:12px;color:#999;font-size:12px;text-align:center">
           <p>文件较大时解析需要较长时间，请耐心等待...</p>
-          <a-button size="small" type="link" @click="skipPreview">跳过预览，直接下载</a-button>
+          <a-button v-if="canDownload" size="small" type="link" @click="skipPreview">跳过预览，直接下载</a-button>
         </div>
       </template>
 
       <!-- 加载失败 -->
       <template v-else-if="fileError">
         <a-empty :description="fileError" />
-        <div style="text-align:center;margin-top:12px">
-          <a :href="previewUrl" target="_blank">
-            <a-button size="small">直接下载</a-button>
-          </a>
+        <div v-if="canDownload" style="text-align:center;margin-top:12px">
+          <a-button size="small" @click="downloadFile">直接下载</a-button>
         </div>
       </template>
 
@@ -119,7 +117,7 @@
         <div class="dv-office-header">
           <a-tag color="blue">{{ fileExtension?.toUpperCase() }}</a-tag>
           <span style="font-size:12px;color:#999">离线预览</span>
-          <a-button size="small" @click="downloadFile" style="margin-left:auto">下载</a-button>
+          <a-button size="small" :disabled="!canDownload" @click="downloadFile" style="margin-left:auto">下载</a-button>
         </div>
         <vue-office-docx
           v-if="docData"
@@ -135,7 +133,7 @@
         <div class="dv-office-header">
           <a-tag color="green">{{ fileExtension?.toUpperCase() }}</a-tag>
           <span style="font-size:12px;color:#999">离线预览</span>
-          <a-button size="small" @click="downloadFile" style="margin-left:auto">下载</a-button>
+          <a-button size="small" :disabled="!canDownload" @click="downloadFile" style="margin-left:auto">下载</a-button>
         </div>
         <vue-office-excel
           v-if="docData"
@@ -151,7 +149,7 @@
         <div class="dv-office-header">
           <a-tag color="orange">{{ fileExtension?.toUpperCase() }}</a-tag>
           <span style="font-size:12px;color:#999">离线预览</span>
-          <a-button size="small" @click="downloadFile" style="margin-left:auto">下载</a-button>
+          <a-button size="small" :disabled="!canDownload" @click="downloadFile" style="margin-left:auto">下载</a-button>
         </div>
         <vue-office-pptx
           v-if="docData"
@@ -191,7 +189,7 @@
           />
           <template v-else>
             <a-empty :description="cadMessage || '该数模尚未生成三维预览'">
-              <a-button type="primary" size="small" @click="startConvert">生成三维预览</a-button>
+              <a-button type="primary" size="small" :disabled="!canEdit" @click="startConvert">生成三维预览</a-button>
             </a-empty>
           </template>
         </div>
@@ -225,7 +223,7 @@
           />
           <template v-else>
             <a-empty :description="drawingMessage || '该图纸尚未生成预览'">
-              <a-button type="primary" size="small" @click="startDrawingConvert">生成二维预览</a-button>
+              <a-button type="primary" size="small" :disabled="!canEdit" @click="startDrawingConvert">生成二维预览</a-button>
             </a-empty>
           </template>
         </div>
@@ -263,10 +261,8 @@
       <template v-else>
         <a-empty description="不支持预览此文件格式">
           <template #children>
-            <div style="text-align:center;margin-top:8px">
-              <a :href="previewUrl" target="_blank">
-                <a-button type="primary" size="small">直接下载文件</a-button>
-              </a>
+            <div v-if="canDownload" style="text-align:center;margin-top:8px">
+              <a-button type="primary" size="small" @click="downloadFile">直接下载文件</a-button>
             </div>
           </template>
         </a-empty>
@@ -282,7 +278,7 @@ import VueOfficeExcel from '@vue-office/excel'
 import VueOfficePptx from '@vue-office/pptx'
 import '@vue-office/docx/lib/index.css'
 import '@vue-office/excel/lib/index.css'
-import { getCKFile, getCadViewerAvailable, convertCadModel, getLatestCadVisualization, ckFileStreamUrl, getEngDocPartLinks, resolveEntityApiPath, getDrawingViewerAvailable, convertDrawing, getLatestDrawingVisualization } from '@/api'
+import { getCKFile, getCadViewerAvailable, convertCadModel, getLatestCadVisualization, ckFileStreamUrl, getEngDocPartLinks, resolveEntityApiPath, getDrawingViewerAvailable, convertDrawing, getLatestDrawingVisualization, getMyContainerAccess } from '@/api'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 /**
@@ -331,6 +327,38 @@ const isEngDoc = computed(() => {
   const code = props.doc?.typeDefinitionCode || props.doc?.entityType
   return !!code && resolveEntityApiPath(code) === 'eng-documents'
 })
+
+/**
+ * 当前用户在本容器 DOCUMENT / ENG_DOCUMENT 上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+ * null = 尚未取到（或调用方未带 containerOid），默认放行，由后端 403 兜底。
+ */
+const docAccessActions = ref(null)
+async function loadDocAccess() {
+  const containerOid = props.doc?.containerOid
+  if (!containerOid) {
+    docAccessActions.value = null
+    return
+  }
+  try {
+    const objectTypeCode = isEngDoc.value ? 'ENG_DOCUMENT' : 'DOCUMENT'
+    const res = await getMyContainerAccess(containerOid, objectTypeCode)
+    docAccessActions.value = (res.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    docAccessActions.value = null
+  }
+}
+function docCan(action) {
+  if (!docAccessActions.value) return true
+  return docAccessActions.value.includes(action)
+}
+const canDownload = computed(() => docCan('DOWNLOAD'))
+const canEdit = computed(() => docCan('EDIT'))
+
+watch(
+  () => [props.doc?.oid, props.doc?.containerOid, isEngDoc.value],
+  () => { loadDocAccess() },
+  { immediate: true }
+)
 
 const engPartLinks = ref([])
 const engPartLinksLoading = ref(false)
@@ -604,6 +632,7 @@ async function loadCadState() {
 
 async function startConvert() {
   if (!props.doc?.oid || !props.doc?.ckfileOid) return
+  if (!canEdit.value) { return }
   cadWorking.value = true
   cadTip.value = '正在提交转换任务...'
   cadMessage.value = ''
@@ -738,6 +767,7 @@ async function loadDrawingState() {
 
 function startDrawingConvert() {
   if (!props.doc?.ckfileOid || !props.doc?.oid) return
+  if (!canEdit.value) return
   drawingWorking.value = true
   drawingMessage.value = ''
   drawingPollTicks = 0
@@ -797,6 +827,7 @@ function formatSize(bytes) {
 }
 
 function downloadFile() {
+  if (!canDownload.value) return
   if (previewUrl.value) window.open(previewUrl.value, '_blank')
 }
 

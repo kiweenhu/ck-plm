@@ -57,6 +57,26 @@
           </div>
         </div>
 
+        <!-- 我的角色：当前用户在本系列 / 型号团队中的角色（型号含父系列团队） -->
+        <div class="pl-header-role" v-if="line" title="当前用户在本系列 / 型号团队中的角色（型号含父系列团队）">
+          <TeamOutlined class="pl-header-role-icon" />
+          <span class="pl-header-role-label">我的角色：</span>
+          <div class="pl-header-role-tags">
+            <template v-if="myRoleNames.length">
+              <a-tag v-for="role in myRoleNames" :key="role" color="geekblue" size="small">{{ role }}</a-tag>
+            </template>
+            <span v-else class="pl-header-role-empty">{{ instancesLoading ? '加载中…' : '未加入团队' }}</span>
+          </div>
+          <!-- 容器权限开启时：点击查看我在当前系列 / 型号各对象类型上的权限集 -->
+          <template v-if="has('CONTAINER_PERMISSION')">
+            <span class="pl-header-role-divider"></span>
+            <span class="pl-header-role-label">我的权限：</span>
+            <a-button type="link" size="small" class="pl-header-role-perm-btn" @click="openMyPermissions">
+              查看权限
+            </a-button>
+          </template>
+        </div>
+
         <!-- 右侧一列：保留原有子系列 / 型号 / 阶段统计，并在下面补上目标成本 + 目标上市日期
              （IBA TARGET_COST / TARGET_LAUNCH_DATE，与经营战报同一口径）。 -->
         <div class="pl-header-side" v-if="line">
@@ -189,7 +209,7 @@
               <template #toolbar>
                 <!-- 零件已无「所属阶段」属性（2026-10-22）：入口不再按阶段模板的 managedObjectTypes 判断 -->
                 <a-tooltip title="新建零组件">
-                  <a-button type="primary" size="small" @click="openCreatePart">
+                  <a-button type="primary" size="small" :disabled="!partCan('CREATE')" @click="openCreatePart">
                     <template #icon><ToolOutlined /></template>
                     新建零组件
                   </a-button>
@@ -258,29 +278,29 @@
                     <template #overlay>
                       <a-menu @click="(e) => handleMixedAction(e, record)">
                         <a-menu-item key="view"><EyeOutlined /> 详情</a-menu-item>
-                        <a-menu-item key="rename"><FormOutlined /> 重命名</a-menu-item>
-                        <a-menu-item key="saveAs"><CopyOutlined /> 另存为</a-menu-item>
+                        <a-menu-item key="rename" :disabled="!partCan('EDIT')"><FormOutlined /> 重命名</a-menu-item>
+                        <a-menu-item key="saveAs" :disabled="!partCan('EDIT')"><CopyOutlined /> 另存为</a-menu-item>
                         <a-menu-item key="history"><HistoryOutlined /> 查看历史版本</a-menu-item>
                         <a-menu-divider />
-                        <a-menu-item v-if="!record.checkedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
-                        <a-menu-item v-if="!record.checkedOut" key="checkoutEdit"><EditOutlined /> 检出并编辑</a-menu-item>
-                        <a-menu-item v-if="canUndoCheckout(record)" key="edit"><EditOutlined /> 编辑</a-menu-item>
-                        <a-menu-item v-if="canUndoCheckout(record)" key="checkin"><CheckOutlined /> 检入</a-menu-item>
-                        <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout"><RollbackOutlined /> 取消检出</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="checkout" :disabled="!partCan('CHECKOUT')"><LockOutlined /> 检出</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="checkoutEdit" :disabled="!partCan('CHECKOUT')"><EditOutlined /> 检出并编辑</a-menu-item>
+                        <a-menu-item v-if="canUndoCheckout(record)" key="edit" :disabled="!partCan('EDIT')"><EditOutlined /> 编辑</a-menu-item>
+                        <a-menu-item v-if="canUndoCheckout(record)" key="checkin" :disabled="!partCan('CHECKOUT')"><CheckOutlined /> 检入</a-menu-item>
+                        <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout" :disabled="!partCan('CHECKOUT')"><RollbackOutlined /> 取消检出</a-menu-item>
                         <a-menu-divider />
-                        <a-menu-item key="move"><SwapOutlined /> 移动</a-menu-item>
-                        <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
+                        <a-menu-item key="move" :disabled="!partCan('EDIT')"><SwapOutlined /> 移动</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise" :disabled="!partCan('EDIT')"><BranchesOutlined /> 修订</a-menu-item>
                         <a-menu-divider />
-                        <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="lifecycle" :disabled="!partCan('EDIT')"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
                         <!-- 结构件不单独发起流程：结构评审必须与三维数模一起发起，
                              统一入口在「产品数模」页签的数模行「启动结构评审」（2026-12-13 用户要求）。
                              其余 Part 子类型（电子元器件 / PCBA / 电气件…）保持原入口，不受此限。 -->
-                        <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow" :disabled="!partCan('EDIT')"><SendOutlined /> 发起流程</a-menu-item>
                         <!-- 通用件认定统计启用时，适用类型的结构件可发起认定并升级为通用件 -->
-                        <a-menu-item v-if="!record.checkedOut && canUpgradeToGenPart(record)" key="upgradeToGen">
+                        <a-menu-item v-if="!record.checkedOut && canUpgradeToGenPart(record)" key="upgradeToGen" :disabled="!partCan('EDIT')">
                           <RocketOutlined /> 升级为通用件
                         </a-menu-item>
-                        <a-menu-item v-if="!record.checkedOut" key="delete" danger><DeleteOutlined /> 删除</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="delete" danger :disabled="!partCan('DELETE')"><DeleteOutlined /> 删除</a-menu-item>
                       </a-menu>
                     </template>
                   </a-dropdown>
@@ -344,6 +364,7 @@
                   v-if="cadSelectedKeys.length"
                   size="small"
                   :loading="cadBatchSubmitting"
+                  :disabled="!cadCan('EDIT')"
                   style="margin-right:8px"
                   @click="batchConvertCad"
                 >
@@ -362,7 +383,7 @@
                   v-if="stageManagedObjects.has('ENG_DOCUMENT') || stageManagedObjects.has('DOCUMENT')"
                   title="三维数模归档：新建工程数据（ENG_DOCUMENT），主文件挂 STEP / IGES / STL 等三维数模。当前为临时入口 —— 后续由 MCAD 集成插件在 CAD 中保存时自动归档"
                 >
-                  <a-button type="primary" size="small" @click="openCreateEngDocument">
+                  <a-button type="primary" size="small" :disabled="!engDocCan('CREATE')" @click="openCreateEngDocument">
                     <template #icon><ExperimentOutlined /></template>
                     三维数模归档
                   </a-button>
@@ -459,20 +480,20 @@
                         <a-menu-item key="view3d" :disabled="!canOpenCadView(record)">
                           <EyeOutlined /> 三维浏览
                         </a-menu-item>
-                        <a-menu-item key="download"><DownloadOutlined /> 下载数模</a-menu-item>
-                        <a-menu-item key="downloadAssembly"><GoldOutlined /> 下载装配数模</a-menu-item>
+                        <a-menu-item key="download" :disabled="!cadCan('DOWNLOAD')"><DownloadOutlined /> 下载数模</a-menu-item>
+                        <a-menu-item key="downloadAssembly" :disabled="!cadCan('DOWNLOAD')"><GoldOutlined /> 下载装配数模</a-menu-item>
                         <a-menu-item key="history" :disabled="!record.engDocOid"><HistoryOutlined /> 查看历史版本</a-menu-item>
                         <a-menu-divider />
-                        <a-menu-item v-if="!record.checkedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
-                        <a-menu-item v-if="canUndoCheckout(record)" key="checkin"><CheckOutlined /> 检入</a-menu-item>
-                        <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout"><RollbackOutlined /> 撤销检出</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="checkout" :disabled="!cadCan('CHECKOUT')"><LockOutlined /> 检出</a-menu-item>
+                        <a-menu-item v-if="canUndoCheckout(record)" key="checkin" :disabled="!cadCan('CHECKOUT')"><CheckOutlined /> 检入</a-menu-item>
+                        <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout" :disabled="!cadCan('CHECKOUT')"><RollbackOutlined /> 撤销检出</a-menu-item>
                         <a-menu-divider />
-                        <a-menu-item key="startProcess"><AuditOutlined /> 启动结构评审</a-menu-item>
-                        <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
-                        <a-menu-item v-if="cadViewerAvailable && isConvertibleSource(record) && !record.status" key="convert">
+                        <a-menu-item key="startProcess" :disabled="!cadCan('EDIT')"><AuditOutlined /> 启动结构评审</a-menu-item>
+                        <a-menu-item v-if="!record.checkedOut" key="lifecycle" :disabled="!cadCan('EDIT')"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
+                        <a-menu-item v-if="cadViewerAvailable && isConvertibleSource(record) && !record.status" key="convert" :disabled="!cadCan('EDIT')">
                           <ExperimentOutlined /> 生成轻量化预览
                         </a-menu-item>
-                        <a-menu-item v-if="cadViewerAvailable && (record.status === 'FAILED' || record.status === 'TIMEOUT')" key="retry">
+                        <a-menu-item v-if="cadViewerAvailable && (record.status === 'FAILED' || record.status === 'TIMEOUT')" key="retry" :disabled="!cadCan('EDIT')">
                           <RollbackOutlined /> 重新转换
                         </a-menu-item>
                       </a-menu>
@@ -545,8 +566,8 @@
                         :search-fields="['code', 'name', 'typeDefinitionName']"
                       >
                         <template #toolbar>
-                          <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
-                          <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
+                          <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" :disabled="!docCan('CREATE')" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
+                          <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" :disabled="!engDocCan('CREATE')" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
                           <a-tooltip title="新建功能架构"><a-button v-if="stageManagedObjects.has('FUNCTIONAL') && has('FUNCTIONAL_ARCHITECTURE')" size="small" @click="openCreateFunctional"><BranchesOutlined /></a-button></a-tooltip>
                         </template>
                         <template #bodyCell="{ column, record }">
@@ -621,8 +642,8 @@
                           </div>
                         </template>
                         <template #toolbar>
-                          <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
-                          <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
+                          <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" :disabled="!docCan('CREATE')" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
+                          <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" :disabled="!engDocCan('CREATE')" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
                           <a-tooltip title="新建功能架构"><a-button v-if="stageManagedObjects.has('FUNCTIONAL') && has('FUNCTIONAL_ARCHITECTURE')" size="small" @click="openCreateFunctional"><BranchesOutlined /></a-button></a-tooltip>
                         </template>
                         <template #bodyCell="{ column, record }">
@@ -656,22 +677,22 @@
                               <template #overlay>
                                 <a-menu @click="(e) => handleDocAction(e, record)">
                                   <a-menu-item key="view"><EyeOutlined /> 详情</a-menu-item>
-                                  <a-menu-item key="rename"><FormOutlined /> 重命名</a-menu-item>
-                                  <a-menu-item v-if="!record.checkedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
-                                  <a-menu-item v-if="!record.checkedOut" key="checkoutEdit"><EditOutlined /> 检出并编辑</a-menu-item>
-                                  <a-menu-item v-if="canUndoCheckout(record)" key="edit"><EditOutlined /> 编辑</a-menu-item>
-                                  <a-menu-item v-if="canUndoCheckout(record)" key="checkin"><CheckOutlined /> 检入</a-menu-item>
-                                  <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout"><RollbackOutlined /> 取消检出</a-menu-item>
-                                  <a-menu-item v-if="record.ckfileOid" key="download"><DownloadOutlined /> 下载主文件</a-menu-item>
+                                  <a-menu-item key="rename" :disabled="!docRecordCan(record, 'EDIT')"><FormOutlined /> 重命名</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut" key="checkout" :disabled="!docRecordCan(record, 'CHECKOUT')"><LockOutlined /> 检出</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut" key="checkoutEdit" :disabled="!docRecordCan(record, 'CHECKOUT')"><EditOutlined /> 检出并编辑</a-menu-item>
+                                  <a-menu-item v-if="canUndoCheckout(record)" key="edit" :disabled="!docRecordCan(record, 'EDIT')"><EditOutlined /> 编辑</a-menu-item>
+                                  <a-menu-item v-if="canUndoCheckout(record)" key="checkin" :disabled="!docRecordCan(record, 'CHECKOUT')"><CheckOutlined /> 检入</a-menu-item>
+                                  <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout" :disabled="!docRecordCan(record, 'CHECKOUT')"><RollbackOutlined /> 取消检出</a-menu-item>
+                                  <a-menu-item v-if="record.ckfileOid" key="download" :disabled="!docRecordCan(record, 'DOWNLOAD')"><DownloadOutlined /> 下载主文件</a-menu-item>
                                   <a-menu-divider />
-                                  <a-menu-item key="move"><SwapOutlined /> 移动</a-menu-item>
+                                  <a-menu-item key="move" :disabled="!docRecordCan(record, 'EDIT')"><SwapOutlined /> 移动</a-menu-item>
                                   <!-- 修订权限由对象当前状态在模板里的 revisable 决定（后端同时兜底拦截） -->
-                                  <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise" :disabled="!docRecordCan(record, 'EDIT')"><BranchesOutlined /> 修订</a-menu-item>
                                   <a-menu-divider />
-                                  <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
-                                  <a-menu-item v-if="!record.checkedOut" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut" key="lifecycle" :disabled="!docRecordCan(record, 'EDIT')"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut" key="workflow" :disabled="!docRecordCan(record, 'EDIT')"><SendOutlined /> 发起流程</a-menu-item>
                                   <a-menu-divider />
-                                  <a-menu-item v-if="!record.checkedOut" key="delete" danger><DeleteOutlined /> 删除</a-menu-item>
+                                  <a-menu-item v-if="!record.checkedOut" key="delete" danger :disabled="!docRecordCan(record, 'DELETE')"><DeleteOutlined /> 删除</a-menu-item>
                                 </a-menu>
                               </template>
                             </a-dropdown>
@@ -738,8 +759,8 @@
                         />
                         <!-- 零组件统一在「物料清单」页签创建：研发资料只管文档 / 功能架构，
                              同一件事两个入口只会让人在两处各建一个零件（2026-11-03 用户要求移除） -->
-                        <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
-                        <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
+                        <a-tooltip title="新建文档"><a-button v-if="stageManagedObjects.has('DOCUMENT')" size="small" :disabled="!docCan('CREATE')" @click="openCreateDocument"><FileTextOutlined /></a-button></a-tooltip>
+                        <a-tooltip title="新建工程数据"><a-button v-if="stageManagedObjects.has('ENG_DOCUMENT')" size="small" :disabled="!engDocCan('CREATE')" @click="openCreateEngDocument"><ExperimentOutlined /></a-button></a-tooltip>
                         <a-tooltip title="新建功能架构"><a-button v-if="stageManagedObjects.has('FUNCTIONAL') && has('FUNCTIONAL_ARCHITECTURE')" size="small" @click="openCreateFunctional"><BranchesOutlined /></a-button></a-tooltip>
                       </template>
                       <template #bodyCell="{ column, record }">
@@ -804,25 +825,25 @@
                                 <a-menu-item key="view"><EyeOutlined /> 详情</a-menu-item>
                                 <!-- 原理图：与缩略图点击同一个入口（矢量 Design View 在线浏览） -->
                                 <a-menu-item v-if="record.ecadSchematicOid" key="designview"><FundProjectionScreenOutlined /> 浏览原理图</a-menu-item>
-                                <a-menu-item key="rename"><FormOutlined /> 重命名</a-menu-item>
-                                <a-menu-item v-if="record.entityType === 'PART'" key="saveAs"><CopyOutlined /> 另存为</a-menu-item>
+                                <a-menu-item key="rename" :disabled="!mixedRecordCan(record, 'EDIT')"><FormOutlined /> 重命名</a-menu-item>
+                                <a-menu-item v-if="record.entityType === 'PART'" key="saveAs" :disabled="!mixedRecordCan(record, 'EDIT')"><CopyOutlined /> 另存为</a-menu-item>
                                 <a-menu-item key="history"><HistoryOutlined /> 查看历史版本</a-menu-item>
-                                <a-menu-item v-if="!record.checkedOut" key="checkout"><LockOutlined /> 检出</a-menu-item>
-                                <a-menu-item v-if="!record.checkedOut" key="checkoutEdit"><EditOutlined /> 检出并编辑</a-menu-item>
-                                <a-menu-item v-if="canUndoCheckout(record)" key="edit"><EditOutlined /> 编辑</a-menu-item>
-                                <a-menu-item v-if="canUndoCheckout(record)" key="checkin"><CheckOutlined /> 检入</a-menu-item>
-                                <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout"><RollbackOutlined /> 取消检出</a-menu-item>
-                                <a-menu-item v-if="record.ckfileOid" key="download"><DownloadOutlined /> 下载主文件</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut" key="checkout" :disabled="!mixedRecordCan(record, 'CHECKOUT')"><LockOutlined /> 检出</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut" key="checkoutEdit" :disabled="!mixedRecordCan(record, 'CHECKOUT')"><EditOutlined /> 检出并编辑</a-menu-item>
+                                <a-menu-item v-if="canUndoCheckout(record)" key="edit" :disabled="!mixedRecordCan(record, 'EDIT')"><EditOutlined /> 编辑</a-menu-item>
+                                <a-menu-item v-if="canUndoCheckout(record)" key="checkin" :disabled="!mixedRecordCan(record, 'CHECKOUT')"><CheckOutlined /> 检入</a-menu-item>
+                                <a-menu-item v-if="canUndoCheckout(record)" key="undoCheckout" :disabled="!mixedRecordCan(record, 'CHECKOUT')"><RollbackOutlined /> 取消检出</a-menu-item>
+                                <a-menu-item v-if="record.ckfileOid" key="download" :disabled="!mixedRecordCan(record, 'DOWNLOAD')"><DownloadOutlined /> 下载主文件</a-menu-item>
                                 <a-menu-divider />
-                                <a-menu-item key="move"><SwapOutlined /> 移动</a-menu-item>
+                                <a-menu-item key="move" :disabled="!mixedRecordCan(record, 'EDIT')"><SwapOutlined /> 移动</a-menu-item>
                                 <!-- 修订 = 大版本递增（revision+1，小版本重置为 1）：零组件与文档同一套语义 -->
-                                <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise"><BranchesOutlined /> 修订</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut && record.revisable !== false" key="revise" :disabled="!mixedRecordCan(record, 'EDIT')"><BranchesOutlined /> 修订</a-menu-item>
                                 <a-menu-divider />
-                                <a-menu-item v-if="!record.checkedOut" key="lifecycle"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut" key="lifecycle" :disabled="!mixedRecordCan(record, 'EDIT')"><ExperimentOutlined /> 设置生命周期状态</a-menu-item>
                                 <!-- 结构件不单独发起流程：统一入口在「产品数模」页签；其余 Part 子类型照旧（2026-12-13） -->
-                                <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow"><SendOutlined /> 发起流程</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut && !isStructuralPart(record)" key="workflow" :disabled="!mixedRecordCan(record, 'EDIT')"><SendOutlined /> 发起流程</a-menu-item>
                                 <a-menu-divider />
-                                <a-menu-item v-if="!record.checkedOut" key="delete" danger><DeleteOutlined /> 删除</a-menu-item>
+                                <a-menu-item v-if="!record.checkedOut" key="delete" danger :disabled="!mixedRecordCan(record, 'DELETE')"><DeleteOutlined /> 删除</a-menu-item>
                               </a-menu>
                             </template>
                           </a-dropdown>
@@ -1612,6 +1633,48 @@
         </a-tab-pane>
       </a-tabs>
     </a-modal>
+
+    <!-- 我的权限集：各对象类型 → 权限集（档位）→ 具体操作 -->
+    <a-modal
+      v-model:open="myPermissionsVisible"
+      title="我的权限集"
+      :footer="null"
+      width="680px"
+      destroy-on-close
+    >
+      <div class="perm-modal-caption">
+        <span class="perm-modal-target">{{ line?.name || '—' }}</span>
+        <a-tag v-if="line?.code" color="default" size="small">{{ line.code }}</a-tag>
+        <span v-if="myRoleNames.length" class="perm-modal-roles">
+          我的角色：
+          <a-tag v-for="role in myRoleNames" :key="role" color="geekblue" size="small">{{ role }}</a-tag>
+        </span>
+      </div>
+      <a-table
+        :columns="myPermissionsColumns"
+        :data-source="myPermissionsRows"
+        :pagination="false"
+        :loading="myPermissionsLoading"
+        row-key="objectTypeCode"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'objectType'">
+            <span class="perm-type-name">{{ record.label }}</span>
+            <span class="perm-type-code">{{ record.objectTypeCode }}</span>
+          </template>
+          <template v-else-if="column.key === 'profile'">
+            <a-tag :color="record.profile.color" size="small">{{ record.profile.label }}</a-tag>
+          </template>
+          <template v-else-if="column.key === 'actions'">
+            <span v-if="record.actions.length" class="perm-action-list">
+              <a-tag v-for="act in record.actions" :key="act" size="small" :title="act">{{ actionLabel(act) }}</a-tag>
+            </span>
+            <span v-else class="perm-action-none">无操作权限</span>
+          </template>
+        </template>
+      </a-table>
+    </a-modal>
   </div>
 </template>
 
@@ -1649,6 +1712,7 @@ import { getProductLine, getProductLineChildren, getProductLineStats, getFolderT
         getCadViewerAvailable, ckFileStreamUrl, createSoftTypeInstance, getCKFile, downloadContainerCadModels,
         getGenPartThresholdConfig, checkGenPartEligibility, getProcessTemplate,
         getEngDocPartLinks, getEntityByCode,
+        getMyContainerAccess,
         getTargetCost, getTargetLaunchDate } from '@/api'
 import { useUserStore } from '@/stores/user'
 import FolderTreeNode from './FolderTreeNode.vue'
@@ -1805,6 +1869,94 @@ const cadModelsLoaded = ref(false)
 const cadViewerAvailable = ref(false)
 /** 正在提交转换的源文件 oid —— 按钮 loading 兼防重复点击 */
 const cadSubmitting = ref('')
+/**
+ * 当前用户在本容器 ENG_DOCUMENT 上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+ * null = 尚未取到，默认放行，由后端 403 兜底。
+ */
+const cadAccessActions = ref(null)
+function cadCan(action) {
+  if (!cadAccessActions.value) return true
+  return cadAccessActions.value.includes(action)
+}
+const loadCadAccess = async (containerOid) => {
+  if (!containerOid) {
+    cadAccessActions.value = null
+    return
+  }
+  try {
+    const res = await getMyContainerAccess(containerOid, 'ENG_DOCUMENT')
+    cadAccessActions.value = (res.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    cadAccessActions.value = null
+  }
+}
+
+/**
+ * 当前用户在本容器 PART 上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+ * null = 尚未取到，默认放行，由后端 403 兜底。
+ */
+const partAccessActions = ref(null)
+function partCan(action) {
+  if (!partAccessActions.value) return true
+  return partAccessActions.value.includes(action)
+}
+const loadPartAccess = async (containerOid) => {
+  if (!containerOid) {
+    partAccessActions.value = null
+    return
+  }
+  try {
+    const res = await getMyContainerAccess(containerOid, 'PART')
+    partAccessActions.value = (res.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    partAccessActions.value = null
+  }
+}
+
+/**
+ * 当前用户在本容器 DOCUMENT / ENG_DOCUMENT 上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+ * null = 尚未取到，默认放行，由后端 403 兜底。
+ */
+const docAccessActions = ref(null)
+const engDocAccessActions = ref(null)
+function docCan(action) {
+  if (!docAccessActions.value) return true
+  return docAccessActions.value.includes(action)
+}
+function engDocCan(action) {
+  if (!engDocAccessActions.value) return true
+  return engDocAccessActions.value.includes(action)
+}
+/** 资料行按实体类型选 DOCUMENT / ENG_DOCUMENT 权限；无标记的行不限制 */
+function docRecordCan(record, action) {
+  const type = record?.entityType
+  if (type === 'ENG_DOCUMENT') return engDocCan(action)
+  if (type === 'DOC') return docCan(action)
+  return true
+}
+/** 混合列表（零件 / 文档 / 工程数据）按行类型取对应权限 */
+function mixedRecordCan(record, action) {
+  if (record?.entityType === 'PART') return partCan(action)
+  return docRecordCan(record, action)
+}
+const loadDocAccess = async (containerOid) => {
+  if (!containerOid) {
+    docAccessActions.value = null
+    engDocAccessActions.value = null
+    return
+  }
+  try {
+    const [docRes, engRes] = await Promise.all([
+      getMyContainerAccess(containerOid, 'DOCUMENT'),
+      getMyContainerAccess(containerOid, 'ENG_DOCUMENT'),
+    ])
+    docAccessActions.value = (docRes.code === 200 && Array.isArray(docRes.data?.actions)) ? docRes.data.actions : null
+    engDocAccessActions.value = (engRes.code === 200 && Array.isArray(engRes.data?.actions)) ? engRes.data.actions : null
+  } catch {
+    docAccessActions.value = null
+    engDocAccessActions.value = null
+  }
+}
 
 const cadModelColumns = [
   // 缩略图放最前：用户扫列表时先认形状，再看编码/版本 —— 和文件管理器一个道理
@@ -2794,6 +2946,76 @@ async function loadInstances() {
   loadArtifactSummary()
   // 阶段门面板「未闭环问题」列：同一批加载（门没声明 ISSUE_OPEN 时该列不显示）
   loadGateCheck(oid)
+}
+
+/** 当前用户在本系列 / 型号团队中的角色名（型号含父系列团队；数据来自 /api/instances 的权限摘要） */
+const myRoleNames = computed(() => {
+  const names = instances.value?.permissions?.myRoleNames
+  return Array.isArray(names) ? names.filter(n => n) : []
+})
+
+/** 权限集弹窗：按对象类型逐项查询（容器权限开启时使用） */
+const MY_PERMISSION_OBJECT_TYPES = [
+  { objectTypeCode: 'PART', label: '零组件' },
+  { objectTypeCode: 'DOCUMENT', label: '文档' },
+  { objectTypeCode: 'ENG_DOCUMENT', label: '工程数据' },
+  { objectTypeCode: 'ECAD_SCHEMATIC', label: 'ECAD 原理图' },
+]
+const ACTION_LABEL_MAP = {
+  READ: '查看',
+  DOWNLOAD: '下载',
+  CREATE: '新建',
+  EDIT: '编辑',
+  CHECKOUT: '检出',
+  DELETE: '删除',
+}
+function actionLabel(action) {
+  return ACTION_LABEL_MAP[action] || action
+}
+/** 由后端返回的允许动作反推权限集档位（档位动作集合为严格包含关系） */
+function profileFromActions(actions) {
+  if (!actions.length) return { label: '无权限', color: 'default' }
+  if (actions.includes('DELETE')) return { label: 'ADMIN 管理', color: 'volcano' }
+  if (actions.includes('EDIT') || actions.includes('CREATE') || actions.includes('CHECKOUT')) {
+    return { label: 'CONTRIBUTOR 编辑', color: 'blue' }
+  }
+  if (actions.includes('DOWNLOAD')) return { label: 'REVIEWER 评审', color: 'cyan' }
+  return { label: 'VIEWER 只读', color: 'default' }
+}
+const myPermissionsColumns = [
+  { title: '对象类型', key: 'objectType', width: 220 },
+  { title: '权限集', key: 'profile', width: 180 },
+  { title: '具体操作', key: 'actions' },
+]
+const myPermissionsVisible = ref(false)
+const myPermissionsLoading = ref(false)
+const myPermissionsRows = ref([])
+async function openMyPermissions() {
+  const containerOid = line.value?.oid
+  if (!containerOid) return
+  myPermissionsVisible.value = true
+  myPermissionsLoading.value = true
+  myPermissionsRows.value = []
+  try {
+    const results = await Promise.all(
+      MY_PERMISSION_OBJECT_TYPES.map(async (t) => {
+        try {
+          const res = await getMyContainerAccess(containerOid, t.objectTypeCode)
+          const actions = (res?.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : []
+          return { ...t, actions }
+        } catch {
+          return { ...t, actions: [] }
+        }
+      })
+    )
+    if (line.value?.oid !== containerOid) return
+    myPermissionsRows.value = results.map((r) => ({
+      ...r,
+      profile: profileFromActions(r.actions),
+    }))
+  } finally {
+    if (line.value?.oid === containerOid) myPermissionsLoading.value = false
+  }
 }
 
 /** 当前阶段的定义（单卡片展示的就是它） */
@@ -5374,10 +5596,13 @@ function ensureFirstFolderSelected() {
 // 换产品时 line.oid 变化也会重查（bomLoaded 在 loadProductLine 里已重置）。
 watch([stageView, () => line.value?.oid], ([view]) => {
   if (!line.value?.oid) return
+  loadPartAccess(line.value.oid)
+  loadDocAccess(line.value.oid)
   if (view === 'bom') loadBomMaterials()
   if (view === 'cad') {
     loadCadModels()
     loadCadAvailability()
+    loadCadAccess(line.value.oid)
   }
 }, { immediate: true })
 
@@ -5455,8 +5680,44 @@ onMounted(() => {
 /* 页头三块的左右次序：阶段头 ⇄ 标题块（用户要求"交换位置"，并让产品系列/型号尽量靠右）。
    用 order 而不搬动 DOM：这块模板改过多次，集中一处可读，也不必再切一次结构。 */
 .pl-header-main > .pl-stage-head  { order: 1; }                      /* 阶段头：最左 */
-.pl-header-main > .pl-header-info { order: 2; margin-left: auto; }   /* 标题块：吃满中间空档、贴住右侧统计列 */
-.pl-header-main > .pl-header-side { order: 3; }                      /* 统计 + 描述：最右 */
+.pl-header-main > .pl-header-role  { order: 2; margin-left: 12px; }  /* 我的角色：阶段头右侧 */
+.pl-header-main > .pl-header-info { order: 3; margin-left: auto; }   /* 标题块：吃满中间空档、贴住右侧统计列 */
+.pl-header-main > .pl-header-side { order: 4; }                      /* 统计 + 描述：最右 */
+
+/* 我的角色（页头阶段栏右侧）：当前用户在本系列 / 型号团队中的角色 */
+.pl-header-role {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.pl-header-role-icon { font-size: 14px; color: #1677ff; }
+.pl-header-role-label { font-size: 12px; color: var(--pl-text-muted); white-space: nowrap; }
+.pl-header-role-divider { width: 1px; height: 12px; background: #e8e8e8; margin: 0 2px; flex-shrink: 0; }
+.pl-header-role-tags { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pl-header-role-tags :deep(.ant-tag) { margin-inline-end: 0; }
+.pl-header-role-empty { font-size: 12px; color: #bfbfbf; white-space: nowrap; }
+.pl-header-role-perm-btn { padding: 0 2px; height: auto; font-size: 12px; }
+
+/* 我的权限集弹窗 */
+.perm-modal-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #595959;
+}
+.perm-modal-target { font-weight: 600; color: #1a1a2e; }
+.perm-modal-roles { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+.perm-modal-roles :deep(.ant-tag) { margin-inline-end: 0; }
+.perm-type-name { font-weight: 500; }
+.perm-type-code { margin-left: 6px; font-size: 12px; color: #8c8c8c; font-family: monospace; }
+.perm-action-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.perm-action-list :deep(.ant-tag) { margin-inline-end: 0; }
+.perm-action-none { font-size: 12px; color: #bfbfbf; }
 
 .pl-header-info { min-width: 0; }
 

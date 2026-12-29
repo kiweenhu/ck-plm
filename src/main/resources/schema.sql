@@ -4019,3 +4019,55 @@ CREATE INDEX IF NOT EXISTS idx_license_session_active
     ON ck_license_session(tenant_oid, product_code, status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_license_session_user
     ON ck_license_session(tenant_oid, product_code, username);
+
+-- ==================== 权限体系「减法」：容器授权 ====================
+-- 设计口径见《CK-PLM 权限体系减法设计方案》：
+--   「容器 × 角色 → 预设档位（代码常量 RoleProfileMapping）」
+-- 全方案只新增这一张表；租户只维护「容器上授权哪些团队已加入的角色」，不针对具体用户，不提供可编辑 ACL / 权限位。
+CREATE TABLE IF NOT EXISTS ck_container_grant (
+    oid            CHAR(36) PRIMARY KEY,
+    container_oid  CHAR(36) NOT NULL,
+    container_type VARCHAR(32) NOT NULL,
+    role_code      VARCHAR(64) NOT NULL,
+    object_type_code VARCHAR(64) NOT NULL DEFAULT '',
+    profile        VARCHAR(16),
+    tenant_oid     CHAR(36),
+    creator        VARCHAR(100),
+    created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- 授权按角色生效（不针对具体用户）：旧库从 user_oid 迁移到「容器 × 角色 × 对象」唯一。
+ALTER TABLE ck_container_grant DROP CONSTRAINT IF EXISTS uk_container_grant;
+DROP INDEX IF EXISTS idx_cgrant_user;
+ALTER TABLE ck_container_grant DROP COLUMN IF EXISTS user_oid;
+-- 权限集由租户管理员在授权时选择（ADMIN / CONTRIBUTOR / REVIEWER / VIEWER）。
+ALTER TABLE ck_container_grant ADD COLUMN IF NOT EXISTS profile VARCHAR(16);
+-- 授权对象 = 模型定义树节点（ck_type_definition.code）；空串表示不限对象类型（兼容旧数据）。
+ALTER TABLE ck_container_grant ADD COLUMN IF NOT EXISTS object_type_code VARCHAR(64) NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS uk_container_grant;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_cgrant_container_role_object
+    ON ck_container_grant(container_oid, role_code, object_type_code);
+CREATE INDEX IF NOT EXISTS idx_cgrant_container ON ck_container_grant(container_oid);
+CREATE INDEX IF NOT EXISTS idx_cgrant_role ON ck_container_grant(role_code, tenant_oid);
+CREATE INDEX IF NOT EXISTS idx_cgrant_object_type ON ck_container_grant(object_type_code);
+
+-- 容器树的「继承关闭」标记（子容器可选显式覆盖：关闭后不再继承父容器授权）。
+-- 不新建表，给三张容器表各补一列；旧库重跑本脚本即补齐。
+ALTER TABLE ck_product_line ADD COLUMN IF NOT EXISTS inherit_disabled BOOLEAN DEFAULT FALSE;
+ALTER TABLE ck_product_model ADD COLUMN IF NOT EXISTS inherit_disabled BOOLEAN DEFAULT FALSE;
+ALTER TABLE ck_resource_container ADD COLUMN IF NOT EXISTS inherit_disabled BOOLEAN DEFAULT FALSE;
+
+-- ==================== 企业资源库管理员清单 ====================
+-- 各资源库（资源子库容器）的管理员用户清单：清单内用户对该资源库容器具备 ADMIN 档位
+-- （等同租户管理员操作该资源库内容的权限），由租户管理员在「业务配置 → 资源库配置」维护。
+CREATE TABLE IF NOT EXISTS ck_resource_library_admin (
+    oid           CHAR(36) PRIMARY KEY,
+    tenant_oid    CHAR(36) NOT NULL,
+    container_oid CHAR(36) NOT NULL,
+    user_id       VARCHAR(100) NOT NULL,
+    creator       VARCHAR(100),
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_rla_container_user
+    ON ck_resource_library_admin(tenant_oid, container_oid, user_id);
+CREATE INDEX IF NOT EXISTS idx_rla_user
+    ON ck_resource_library_admin(tenant_oid, user_id);

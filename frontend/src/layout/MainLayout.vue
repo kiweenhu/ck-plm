@@ -90,6 +90,7 @@
           <a-menu-item key="/org/users">用户管理</a-menu-item>
           <a-menu-item key="/org/roles">角色定义</a-menu-item>
           <a-menu-item key="/org/admins">角色成员</a-menu-item>
+          <a-menu-item key="/org/container-grants">容器授权</a-menu-item>
           <!-- 企业公告：与通知中心同一组件（只显示 ANNOUNCEMENT），管理员可在此发布 -->
           <a-menu-item key="/org/announcements">企业公告</a-menu-item>
         </a-sub-menu>
@@ -420,6 +421,7 @@ const breadcrumbMap = {
   '/org/license': '企业组织 / 授权信息',
   '/org/dept': '企业组织 / 部门架构',
   '/org/admins': '企业组织 / 角色成员',
+  '/org/container-grants': '企业组织 / 容器授权',
   '/org/config': '业务配置',
   '/system/basic': '系统配置 / 业务配置',
   '/system/storage': '系统配置 / 文件存储',

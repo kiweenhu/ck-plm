@@ -16,6 +16,7 @@ import cn.ck.plm.bom.entity.BomLinks;
 import cn.ck.plm.bom.service.BomExportService;
 import cn.ck.plm.bom.service.api.BomLinksService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -38,8 +39,16 @@ public class BomLinksController {
     @Autowired
     private BomExportService bomExportService;
 
+    @Autowired
+    private PartPermissionGuard partPermissionGuard;
+
+    private static final String DENY_EDIT = "没有权限对该零件执行 EDIT 操作";
+
     @PostMapping
     public ApiResponse<BomLinks> create(@RequestBody BomLinks bomLinks) {
+        if (!partPermissionGuard.canEditIteration(bomLinks == null ? null : bomLinks.getParentIterationOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         return ApiResponse.ok(bomLinksService.create(bomLinks));
     }
 
@@ -52,6 +61,10 @@ public class BomLinksController {
      */
     @PutMapping("/{oid}")
     public ApiResponse<BomLinks> update(@PathVariable String oid, @RequestBody BomLinks bomLinks) {
+        BomLinks existing = bomLinksService.getByOid(oid);
+        if (!partPermissionGuard.canEditIteration(existing == null ? null : existing.getParentIterationOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         bomLinks.setOid(oid);
         try {
             return ApiResponse.ok(bomLinksService.update(bomLinks));
@@ -62,6 +75,10 @@ public class BomLinksController {
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        BomLinks existing = bomLinksService.getByOid(oid);
+        if (!partPermissionGuard.canEditIteration(existing == null ? null : existing.getParentIterationOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         bomLinksService.deleteByOid(oid);
         return ApiResponse.ok();
     }
@@ -180,8 +197,13 @@ public class BomLinksController {
     }
 
     @PutMapping("/{oid}/resolve-iteration")
-    public void refreshResolvedIteration(@PathVariable String oid, @RequestParam String resolvedIterationOid) {
+    public ApiResponse<Void> refreshResolvedIteration(@PathVariable String oid, @RequestParam String resolvedIterationOid) {
+        BomLinks existing = bomLinksService.getByOid(oid);
+        if (!partPermissionGuard.canEditIteration(existing == null ? null : existing.getParentIterationOid())) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         bomLinksService.refreshResolvedIteration(oid, resolvedIterationOid);
+        return ApiResponse.ok();
     }
 
     @GetMapping

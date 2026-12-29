@@ -283,6 +283,12 @@ const routes = [
         meta: { title: '角色成员' }
       },
       {
+        path: 'org/container-grants',
+        name: 'ContainerGrantManager',
+        component: () => import('@/views/org/ContainerGrantManager.vue'),
+        meta: { title: '容器授权' }
+      },
+      {
         path: 'org/config',
         name: 'OrgBusinessConfig',
         component: () => import('@/views/system/BusinessConfig.vue'),
@@ -334,6 +340,7 @@ const ADMIN_ROUTES = [
   '/org/roles',
   '/org/dept',
   '/org/admins',
+  '/org/container-grants',
   '/org/config',
   '/workflow/design',
   '/workflow/monitor',

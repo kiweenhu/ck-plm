@@ -64,13 +64,13 @@
           </template>
           <template #toolbar>
             <a-space>
-              <a-button type="primary" size="small" :disabled="!ctx?.containerOid" @click="openCreateModal('SYMBOL')">
+              <a-button type="primary" size="small" :disabled="!ctx?.containerOid || !engDocCan('CREATE')" @click="openCreateModal('SYMBOL')">
                 <PlusOutlined /> 图符入库
               </a-button>
-              <a-button type="primary" size="small" :disabled="!ctx?.containerOid" @click="openCreateModal('FOOTPRINT')">
+              <a-button type="primary" size="small" :disabled="!ctx?.containerOid || !engDocCan('CREATE')" @click="openCreateModal('FOOTPRINT')">
                 <PlusOutlined /> 封装入库
               </a-button>
-              <a-button type="primary" size="small" :disabled="!ctx?.containerOid" @click="openCreateModal('DATASHEET')">
+              <a-button type="primary" size="small" :disabled="!ctx?.containerOid || !engDocCan('CREATE')" @click="openCreateModal('DATASHEET')">
                 <PlusOutlined /> Datasheet 入库
               </a-button>
             </a-space>
@@ -112,6 +112,7 @@
             <template v-else-if="column.key === 'action'">
               <PartRowActionMenu
                 :record="record"
+                :container-oid="ctx?.containerOid || ''"
                 :show-download="false"
                 move-mode="folder"
                 @success="loadItems"
@@ -195,13 +196,30 @@ import FolderTreeNode from '@/views/product/FolderTreeNode.vue'
 import DocumentViewer from '@/views/product/DocumentViewer.vue'
 import {
   getFolderTree, createSoftTypeInstance, getPackageSymbols, getPackageSymbolContext,
-  createFolder, getEngineeringDocument,
+  createFolder, getEngineeringDocument, getMyContainerAccess,
 } from '@/api'
 
 const aEmptyImage = Empty
 
 // ==================== 归属上下文 / 文件夹树 ====================
 const ctx = ref(null)
+const engDocAccessActions = ref(null)
+function engDocCan(action) {
+  if (!engDocAccessActions.value) return true
+  return engDocAccessActions.value.includes(action)
+}
+async function loadExplorerAccess(containerOid) {
+  if (!containerOid) {
+    engDocAccessActions.value = null
+    return
+  }
+  try {
+    const res = await getMyContainerAccess(containerOid, 'ENG_DOCUMENT')
+    engDocAccessActions.value = (res?.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    engDocAccessActions.value = null
+  }
+}
 const folderTree = ref([])
 const selectedFolder = ref(null)
 const expandedFolders = ref({})
@@ -278,6 +296,7 @@ async function loadContext() {
   } catch {
     ctx.value = null
   }
+  loadExplorerAccess(ctx.value?.containerOid)
 }
 
 async function loadFolderTree() {

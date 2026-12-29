@@ -81,12 +81,19 @@ public class FileStorageConfigService {
         mapper.deleteByOid(oid);
     }
 
-    /** 获取各分类存储统计（按当前租户隔离） */
+    /** 获取各分类存储统计（按租户隔离；平台管理员可通过 tenantOid 指定要查看的租户） */
     public List<FileStorageSummaryVO> getSummary() {
+        return getSummary(null);
+    }
+
+    public List<FileStorageSummaryVO> getSummary(String requestedTenantOid) {
         String tenantOid = TenantContext.get();
+        if (TenantContext.isCurrentPlatform()
+                && requestedTenantOid != null && !requestedTenantOid.isBlank()) {
+            tenantOid = requestedTenantOid;
+        }
         List<FileStorageSummaryVO> list = new ArrayList<>();
-        List<FileStorageConfig> configs = TenantContext.isCurrentPlatform()
-                ? mapper.selectAll() : mapper.selectByTenant(tenantOid);
+        List<FileStorageConfig> configs = mapper.selectByTenant(tenantOid);
 
         // 按租户过滤统计
         long galleryBytes = mapper.sumGallerySize(tenantOid);

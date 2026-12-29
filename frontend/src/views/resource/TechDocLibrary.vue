@@ -55,7 +55,7 @@
             </div>
           </template>
           <template #toolbar>
-            <a-button type="primary" size="small" :disabled="!ctx?.containerOid" @click="openCreateModal">
+            <a-button type="primary" size="small" :disabled="!ctx?.containerOid || !docCan('CREATE')" @click="openCreateModal">
               <PlusOutlined /> 新建
             </a-button>
           </template>
@@ -89,14 +89,14 @@
             </template>
             <template v-else-if="column.key === 'action'">
               <a-space size="small">
-                <a-button type="link" size="small" :disabled="!record.ckfileOid" @click="downloadItem(record)">
+                <a-button type="link" size="small" :disabled="!record.ckfileOid || !docCan('DOWNLOAD')" @click="downloadItem(record)">
                   下载
                 </a-button>
                 <a-popconfirm
                   title="确定删除该文档？其迭代与主文件将一并删除"
                   @confirm="removeItem(record)"
                 >
-                  <a-button type="link" size="small" danger>删除</a-button>
+                  <a-button type="link" size="small" danger :disabled="!docCan('DELETE')">删除</a-button>
                 </a-popconfirm>
               </a-space>
             </template>
@@ -169,7 +169,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { message, Empty } from 'ant-design-vue'
 import { FolderOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import DataTable from '@/components/DataTable.vue'
@@ -182,13 +182,32 @@ import {
   deleteDocument,
   getDocumentDownloadUrl,
   getTechDocContext,
-  getTechDocs
+  getTechDocs,
+  getMyContainerAccess
 } from '@/api'
 
 const aEmptyImage = Empty
 
 // ==================== 子库上下文 / 文件夹树 ====================
 const ctx = ref(null)
+const docAccessActions = ref(null)
+function docCan(action) {
+  if (!docAccessActions.value) return true
+  return docAccessActions.value.includes(action)
+}
+watch(
+  () => [ctx.value?.containerOid, ctx.value?.typeCode],
+  async ([containerOid, typeCode]) => {
+    if (!containerOid) { docAccessActions.value = null; return }
+    try {
+      const res = await getMyContainerAccess(containerOid, typeCode || 'DOCUMENT')
+      docAccessActions.value = (res?.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+    } catch {
+      docAccessActions.value = null
+    }
+  },
+  { immediate: true }
+)
 const folderTree = ref([])
 const selectedFolder = ref(null)
 const expandedFolders = ref({})
@@ -296,6 +315,7 @@ function toggleFolder(node) {
 
 // ==================== 行操作 ====================
 function downloadItem(record) {
+  if (!docCan('DOWNLOAD')) return
   if (!record?.ckfileOid) {
     message.warning('该文档还没有上传主文档')
     return

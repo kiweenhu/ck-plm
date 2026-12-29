@@ -9,6 +9,8 @@ package cn.ck.plm.softtype.controller;
 
 import cn.ck.plm.base.service.OperationActivityRecorder;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.annotation.RequirePermission;
+import cn.ck.plm.permission.model.Action;
 import cn.ck.plm.process.dto.ProcessStartConflictVO;
 import cn.ck.plm.process.service.api.ProcessEntitySetService;
 import cn.ck.plm.softtype.dto.LifecycleStateOptionsVO;
@@ -91,6 +93,7 @@ public class SoftTypeInstanceController {
 
     /** 创建实例（统一入口，按 root_type_code 自动分发） */
     @PostMapping
+    @RequirePermission(action = Action.CREATE, containerTarget = true, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<SoftTypeInstanceResult> create(@RequestBody Map<String, Object> body) {
         try {
             String typeCode = typeCode(body);
@@ -115,6 +118,7 @@ public class SoftTypeInstanceController {
      * @param params 其余查询参数（如 {@code iterationOid}），原样透传给能力策略
      */
     @GetMapping("/{oid}")
+    @RequirePermission(action = Action.READ, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Object> get(@PathVariable String oid,
                                    @RequestParam(required = false) String typeDefinitionCode,
                                    @RequestParam(required = false) Map<String, String> params) {
@@ -131,6 +135,7 @@ public class SoftTypeInstanceController {
 
     /** 更新实例 */
     @PutMapping("/{oid}")
+    @RequirePermission(action = Action.EDIT, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Object> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         String typeCode = typeCode(body);
         try {
@@ -151,6 +156,7 @@ public class SoftTypeInstanceController {
 
     /** 重命名（body: { typeDefinitionCode, name }） */
     @PutMapping("/{oid}/rename")
+    @RequirePermission(action = Action.EDIT, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Object> rename(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         String typeCode = typeCode(body);
         String name = body != null && body.get("name") != null ? body.get("name").toString() : null;
@@ -172,6 +178,7 @@ public class SoftTypeInstanceController {
 
     /** 移动（body: { typeDefinitionCode, containerOid, containerType, folderOid, stageOid }） */
     @PutMapping("/{oid}/move")
+    @RequirePermission(action = Action.EDIT, checkTargetContainer = true, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Object> move(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         String typeCode = typeCode(body);
         try {
@@ -192,6 +199,7 @@ public class SoftTypeInstanceController {
 
     /** 另存为（body: { typeDefinitionCode, name }） */
     @PostMapping("/{oid}/save-as")
+    @RequirePermission(action = Action.EDIT, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Object> saveAs(@PathVariable String oid, @RequestBody Map<String, Object> body) {
         String typeCode = typeCode(body);
         try {
@@ -212,6 +220,7 @@ public class SoftTypeInstanceController {
 
     /** 新建视图版本（revision+1，iteration=1） */
     @PostMapping("/{oid}/new-view-version")
+    @RequirePermission(action = Action.EDIT, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Void> newViewVersion(@PathVariable String oid,
                                            @RequestBody(required = false) Map<String, Object> body) {
         String typeCode = typeCode(body);
@@ -229,6 +238,7 @@ public class SoftTypeInstanceController {
 
     /** 删除实例及其全部子版本 */
     @DeleteMapping("/{oid}")
+    @RequirePermission(action = Action.DELETE, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Void> delete(@PathVariable String oid,
                                     @RequestParam(required = false) String typeDefinitionCode) {
         Object detail = detailForLog(typeDefinitionCode, oid);
@@ -244,6 +254,7 @@ public class SoftTypeInstanceController {
 
     /** 删除最新小版本 */
     @DeleteMapping("/{oid}/latest-iteration")
+    @RequirePermission(action = Action.DELETE, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Void> deleteLatestIteration(@PathVariable String oid,
                                                    @RequestParam(required = false) String typeDefinitionCode) {
         Object detail = detailForLog(typeDefinitionCode, oid);
@@ -260,6 +271,7 @@ public class SoftTypeInstanceController {
 
     /** 查询历史版本 */
     @GetMapping("/{oid}/iterations")
+    @RequirePermission(action = Action.READ, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<List<Map<String, Object>>> iterations(@PathVariable String oid,
                                                              @RequestParam String typeDefinitionCode) {
         try {
@@ -292,6 +304,7 @@ public class SoftTypeInstanceController {
      * 界面据此提示"本次会先切换模板"，不再让用户选"保留旧模板"。
      */
     @GetMapping("/{oid}/lifecycle-states")
+    @RequirePermission(action = Action.READ, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<LifecycleStateOptionsVO> lifecycleStates(@PathVariable String oid,
                                                                @RequestParam String typeDefinitionCode) {
         try {
@@ -343,6 +356,7 @@ public class SoftTypeInstanceController {
      * {@code migrateTemplate=true} 仍可用，语义与自动切换一致。
      */
     @PostMapping("/{oid}/lifecycle-state")
+    @RequirePermission(action = Action.EDIT, hosts = {"PART", "DOCUMENT", "ENG_DOCUMENT", "PRODUCT_LINE", "PRODUCT_MODEL"})
     public ApiResponse<Void> setLifecycleState(@PathVariable String oid,
                                                @RequestBody Map<String, Object> body) {
         String typeDefinitionCode = typeCode(body);

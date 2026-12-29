@@ -11,6 +11,8 @@ import cn.ck.plm.base.util.UserContext;
 import cn.ck.plm.ecad.entity.PcbVisualization;
 import cn.ck.plm.ecad.service.api.PcbVisualizationService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -36,9 +38,12 @@ import java.util.Map;
 public class PcbVisualizationController {
 
     private final PcbVisualizationService visualizationService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
-    public PcbVisualizationController(PcbVisualizationService visualizationService) {
+    public PcbVisualizationController(PcbVisualizationService visualizationService,
+                                      EngDocumentPermissionGuard engDocGuard) {
         this.visualizationService = visualizationService;
+        this.engDocGuard = engDocGuard;
     }
 
     /** 上传并登记 IPC-2581 轻量化文件与/或 PDF 预览文件 */
@@ -50,6 +55,9 @@ public class PcbVisualizationController {
             @RequestParam(value = "iterationOid", required = false) String iterationOid) {
         if (engDocumentOid == null || engDocumentOid.trim().isEmpty()) {
             return ApiResponse.fail(400, "缺少 engDocumentOid");
+        }
+        if (!engDocGuard.canEngDoc(engDocumentOid, Action.EDIT)) {
+            return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
         }
         boolean hasIpc = file != null && !file.isEmpty();
         boolean hasPdf = pdf != null && !pdf.isEmpty();
@@ -75,6 +83,9 @@ public class PcbVisualizationController {
         if (engDocumentOid == null || engDocumentOid.trim().isEmpty()) {
             return ApiResponse.fail(400, "缺少 engDocumentOid");
         }
+        if (!engDocGuard.canEngDoc(engDocumentOid, Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该工程数据的 PCB 衍生文件");
+        }
         PcbVisualization visualization =
                 visualizationService.getLatestByEngDocument(engDocumentOid.trim());
         if (visualization == null) {
@@ -89,6 +100,9 @@ public class PcbVisualizationController {
         PcbVisualization visualization = visualizationService.getByOid(oid);
         if (visualization == null) {
             return ApiResponse.fail(404, "记录不存在");
+        }
+        if (!engDocGuard.canEngDoc(visualization.getEngDocumentOid(), Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该工程数据的 PCB 衍生文件");
         }
         return ApiResponse.ok(toView(visualization));
     }

@@ -7,8 +7,12 @@
 
 package cn.ck.plm.product.service.impl;
 
+import cn.ck.plm.base.util.TenantContext;
 import cn.ck.plm.iam.entity.User;
 import cn.ck.plm.iam.mapper.UserMapper;
+import cn.ck.plm.permission.entity.ContainerGrant;
+import cn.ck.plm.permission.mapper.ContainerGrantMapper;
+import cn.ck.plm.permission.model.Profile;
 import cn.ck.plm.product.dto.TeamMemberVO;
 import cn.ck.plm.product.entity.ProductLine;
 import cn.ck.plm.product.entity.ProductModel;
@@ -77,6 +81,8 @@ public class ProductLineServiceImpl implements ProductLineService, SoftTypeInsta
     private final ProductTeamVisibility teamVisibility;
     /** 建容器时顺带建同名 Part（BOM 父件） */
     private final ContainerPartProvisioner containerPartProvisioner;
+    /** 新建系列时默认写入「产品经理 = ADMIN」容器授权 */
+    private final ContainerGrantMapper containerGrantMapper;
 
     public ProductLineServiceImpl(ProductLineMapper productLineMapper,
                                    ProductModelMapper productModelMapper,
@@ -92,7 +98,8 @@ public class ProductLineServiceImpl implements ProductLineService, SoftTypeInsta
                                    ProductModelService productModelService,
                                    MethodologyInstanceService methodologyInstanceService,
                                    ProductTeamVisibility teamVisibility,
-                                   ContainerPartProvisioner containerPartProvisioner) {
+                                   ContainerPartProvisioner containerPartProvisioner,
+                                   ContainerGrantMapper containerGrantMapper) {
         this.productLineMapper = productLineMapper;
         this.productModelMapper = productModelMapper;
         this.typeDefinitionMapper = typeDefinitionMapper;
@@ -108,6 +115,7 @@ public class ProductLineServiceImpl implements ProductLineService, SoftTypeInsta
         this.methodologyInstanceService = methodologyInstanceService;
         this.teamVisibility = teamVisibility;
         this.containerPartProvisioner = containerPartProvisioner;
+        this.containerGrantMapper = containerGrantMapper;
     }
 
     // ==================== 能力宿主策略（SoftTypeInstanceCapability）====================
@@ -279,6 +287,9 @@ public class ProductLineServiceImpl implements ProductLineService, SoftTypeInsta
         }
         productLineMapper.insert(productLine);
 
+        // 新建系列默认授权：产品经理 = ADMIN（按角色生效，所有产品经理角色用户可用）
+        initDefaultProductManagerGrant(productLine.getOid(), "PRODUCT_LINE", creator);
+
         // 根据本租户的研发阶段模板初始化阶段到 ck_stage 表（先生成 stage OID）
         List<Stage> stages = stageService.initDefaultStages(productLine.getOid(), Stage.OWNER_TYPE_LINE, null);
 
@@ -301,6 +312,23 @@ public class ProductLineServiceImpl implements ProductLineService, SoftTypeInsta
                 stages.isEmpty() ? null : stages.get(0).getOid(), creator);
 
         return productLine;
+    }
+
+    /** 新建容器时写入默认容器授权：PRODUCT_MANAGER → ADMIN */
+    private void initDefaultProductManagerGrant(String containerOid, String containerType, String creator) {
+        if (containerOid == null || containerOid.trim().isEmpty()) {
+            return;
+        }
+        ContainerGrant grant = new ContainerGrant();
+        grant.setContainerOid(containerOid.trim());
+        grant.setContainerType(containerType);
+        grant.setRoleCode("PRODUCT_MANAGER");
+        grant.setObjectTypeCode("");
+        grant.setProfile(Profile.ADMIN.name());
+        grant.setTenantOid(TenantContext.get());
+        grant.setCreator(creator != null ? creator.trim() : null);
+        grant.setCreatedAt(java.time.LocalDateTime.now());
+        containerGrantMapper.insert(grant);
     }
 
     @Override

@@ -33,4 +33,12 @@ public interface TeamMemberMapper {
      * "不在系列/型号的团队中，就不该看到对应记录"（用户要求）。
      */
     List<String> selectTeamOidsByUserId(String userId);
+
+    /**
+     * 某用户（username）在各团队中的成员行（含 team_oid / role_name）。
+     *
+     * <p>2026-12 权限收敛新增：统一鉴权入口按容器关联团队读取用户的团队角色，
+     * 一次取全，避免逐团队查询。
+     */
+    List<TeamMember> selectByUserId(String userId);
 }

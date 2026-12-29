@@ -25,6 +25,7 @@ import cn.ck.plm.part.entity.Part;
 import cn.ck.plm.part.entity.PartIteration;
 import cn.ck.plm.part.mapper.PartIterationMapper;
 import cn.ck.plm.part.mapper.PartMapper;
+import cn.ck.plm.permission.service.impl.PartPermissionGuard;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -75,6 +76,9 @@ public class EngDocPartLinkController {
     private final EcadSchematicMapper ecadSchematicMapper;
     private final PcbVisualizationMapper pcbVisualizationMapper;
     private final PdfThumbnailService pdfThumbnailService;
+    private final PartPermissionGuard partPermissionGuard;
+
+    private static final String DENY_EDIT = "没有权限对该零件执行 EDIT 操作";
 
     public EngDocPartLinkController(EngDocPartLinkService linkService,
                                     PartIterationMapper partIterationMapper,
@@ -84,7 +88,8 @@ public class EngDocPartLinkController {
                                     CadVisualizationMapper cadVisualizationMapper,
                                     EcadSchematicMapper ecadSchematicMapper,
                                     PcbVisualizationMapper pcbVisualizationMapper,
-                                    PdfThumbnailService pdfThumbnailService) {
+                                    PdfThumbnailService pdfThumbnailService,
+                                    PartPermissionGuard partPermissionGuard) {
         this.linkService = linkService;
         this.partIterationMapper = partIterationMapper;
         this.partMapper = partMapper;
@@ -94,6 +99,7 @@ public class EngDocPartLinkController {
         this.ecadSchematicMapper = ecadSchematicMapper;
         this.pcbVisualizationMapper = pcbVisualizationMapper;
         this.pdfThumbnailService = pdfThumbnailService;
+        this.partPermissionGuard = partPermissionGuard;
     }
 
     // ==================== 查询 ====================
@@ -148,6 +154,9 @@ public class EngDocPartLinkController {
             if (partIterationOid == null) {
                 return ApiResponse.fail(400, "缺少零件版本信息（partIterationOid 或 partOid）");
             }
+            if (!partPermissionGuard.canEditIteration(partIterationOid)) {
+                return ApiResponse.fail(403, DENY_EDIT);
+            }
             String engDocIterationOid = str(body.get("engDocIterationOid"));
             String engDocumentOid = str(body.get("engDocumentOid"));
             // 只给了迭代也能反推主对象
@@ -183,6 +192,9 @@ public class EngDocPartLinkController {
     /** 修改关联类型 / 构建规则 / 锁定的工程数据版本 */
     @PutMapping("/{oid}")
     public ApiResponse<EngDocPartLinkVO> update(@PathVariable String oid, @RequestBody Map<String, Object> body) {
+        if (!partPermissionGuard.canEditEngDocPartLink(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             EngDocPartLink link = new EngDocPartLink();
             link.setOid(oid);
@@ -205,6 +217,9 @@ public class EngDocPartLinkController {
 
     @DeleteMapping("/{oid}")
     public ApiResponse<Void> delete(@PathVariable String oid) {
+        if (!partPermissionGuard.canEditEngDocPartLink(oid)) {
+            return ApiResponse.fail(403, DENY_EDIT);
+        }
         try {
             linkService.delete(oid);
             return ApiResponse.ok();

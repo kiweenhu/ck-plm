@@ -103,6 +103,13 @@ public final class PlatformCapabilities {
                         + "+ /api/cad-visualizations（convert / latest / retry / available）+ /api/internal/cad/convert/callback "
                         + "+ CadViewer.vue + CadStructureTree.vue；需独立部署转换器 CK-CADForge，"
                         + "未部署时 enabled=false，转换请求返回 SKIPPED（不是假成功）");
+        // 容器权限（灰度）：容器 × 角色 → 预设档位（RoleProfileMapping），唯一新增表 ck_container_grant；
+        // 统一入口 PermissionService + @RequirePermission + PermissionInterceptor；授权管理 /api/container-grants。
+        // 默认关闭（capabilities.json 中 default=false）：关闭时保持旧行为，按租户灰度开启。
+        IMPLEMENTED.put("CONTAINER_PERMISSION",
+                "ck_container_grant + cn.ck.plm.permission（PermissionService / RoleProfileMapping / "
+                        + "@RequirePermission + PermissionInterceptor）+ /api/container-grants "
+                        + "+ 容器授权管理页；开关关闭时回退旧行为，按租户灰度");
     }
 
     // ==================== 已知未实现（包里声明了也不启用）====================

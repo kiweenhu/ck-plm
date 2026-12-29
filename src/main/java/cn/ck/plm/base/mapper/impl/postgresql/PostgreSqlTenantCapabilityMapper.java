@@ -15,6 +15,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Result;
 import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import java.util.List;
@@ -62,4 +63,13 @@ public interface PostgreSqlTenantCapabilityMapper extends TenantCapabilityMapper
             @Result(property = "updatedAt", column = "updated_at")
     })
     List<TenantCapability> selectByTenant(@Param("tenantOid") String tenantOid);
+
+    @Override
+    @Update("UPDATE " + TABLE + " SET enabled = #{enabled}, updater = #{updater}, updated_at = #{updatedAt} " +
+            "WHERE tenant_oid = #{tenantOid} AND capability_code = #{capabilityCode}")
+    int updateEnabled(@Param("tenantOid") String tenantOid,
+                      @Param("capabilityCode") String capabilityCode,
+                      @Param("enabled") boolean enabled,
+                      @Param("updater") String updater,
+                      @Param("updatedAt") java.time.LocalDateTime updatedAt);
 }

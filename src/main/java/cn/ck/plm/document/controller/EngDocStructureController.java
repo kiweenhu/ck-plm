@@ -17,6 +17,8 @@ import cn.ck.plm.document.mapper.EngineeringDocumentIterationMapper;
 import cn.ck.plm.document.mapper.EngineeringDocumentMapper;
 import cn.ck.plm.document.service.api.EngDocStructureService;
 import cn.ck.plm.iam.dto.ApiResponse;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,15 +49,18 @@ public class EngDocStructureController {
     private final EngineeringDocumentMapper engDocMapper;
     private final EngineeringDocumentIterationMapper iterationMapper;
     private final CadConvertService cadConvertService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
     public EngDocStructureController(EngDocStructureService structureService,
                                      EngineeringDocumentMapper engDocMapper,
                                      EngineeringDocumentIterationMapper iterationMapper,
-                                     CadConvertService cadConvertService) {
+                                     CadConvertService cadConvertService,
+                                     EngDocumentPermissionGuard engDocGuard) {
         this.structureService = structureService;
         this.engDocMapper = engDocMapper;
         this.iterationMapper = iterationMapper;
         this.cadConvertService = cadConvertService;
+        this.engDocGuard = engDocGuard;
     }
 
     /** 从 member_link 构建装配结构树。 */
@@ -70,6 +75,9 @@ public class EngDocStructureController {
         EngineeringDocument rootDoc = engDocMapper.selectByOid(rootIteration.getMasterOid());
         if (rootDoc == null) {
             return ApiResponse.fail(404, "装配主对象不存在");
+        }
+        if (!engDocGuard.canEngDoc(rootDoc.getOid(), Action.READ)) {
+            return ApiResponse.fail(403, "没有权限查看该工程数据的装配结构");
         }
 
         Map<String, ContainerCadModelVO> modelMap = new HashMap<>();

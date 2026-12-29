@@ -78,36 +78,36 @@
               <div class="bom-toolbar-group">
                 <span class="bom-group-label">检出/检入</span>
                 <a-button-group>
-                  <a-tooltip :title="roTitle('检出选中行')"><a-button size="small" :disabled="!isLatestVersion || !resolveBomTargetPartOid() || bomSelectedCheckedOut" @click="onCheckoutPart"><ExportOutlined /></a-button></a-tooltip>
-                  <a-tooltip :title="roTitle('检入选中行')"><a-button size="small" :disabled="!isLatestVersion || !resolveBomTargetPartOid() || !bomSelectedCheckedOut" @click="onCheckinPart"><ImportOutlined /></a-button></a-tooltip>
-                  <a-tooltip :title="roTitle('取消检出')"><a-button size="small" :disabled="!isLatestVersion || !resolveBomTargetPartOid() || !bomSelectedCheckedOut" @click="onUndoCheckoutPart"><RollbackOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('检出选中行')"><a-button size="small" :disabled="!isLatestVersion || !partCan('CHECKOUT') || !resolveBomTargetPartOid() || bomSelectedCheckedOut" @click="onCheckoutPart"><ExportOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('检入选中行')"><a-button size="small" :disabled="!isLatestVersion || !partCan('CHECKOUT') || !resolveBomTargetPartOid() || !bomSelectedCheckedOut" @click="onCheckinPart"><ImportOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('取消检出')"><a-button size="small" :disabled="!isLatestVersion || !partCan('CHECKOUT') || !resolveBomTargetPartOid() || !bomSelectedCheckedOut" @click="onUndoCheckoutPart"><RollbackOutlined /></a-button></a-tooltip>
                 </a-button-group>
               </div>
 
               <div class="bom-toolbar-group">
                 <span class="bom-group-label">添加/移除</span>
                 <a-button-group>
-                  <a-tooltip :title="roTitle('添加已有子件')"><a-button size="small" :disabled="!isLatestVersion || !part" @click="onAddExistingChild"><PlusSquareOutlined /></a-button></a-tooltip>
-                  <a-tooltip :title="roTitle('新建零组件作为子件')"><a-button size="small" :disabled="!isLatestVersion || !part" @click="onNewChild"><PlusCircleOutlined /></a-button></a-tooltip>
-                  <a-tooltip :title="roTitle('移除选中子件')"><a-button size="small" danger :disabled="!isLatestVersion || !bomSelectedRow || bomSelectedRow.isRoot" @click="onRemoveChild"><DeleteOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('添加已有子件')"><a-button size="small" :disabled="!isLatestVersion || !part || !partCan('EDIT')" @click="onAddExistingChild"><PlusSquareOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('新建零组件作为子件')"><a-button size="small" :disabled="!isLatestVersion || !part || !partCan('EDIT') || !partCan('CREATE')" @click="onNewChild"><PlusCircleOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('移除选中子件')"><a-button size="small" danger :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow || bomSelectedRow.isRoot" @click="onRemoveChild"><DeleteOutlined /></a-button></a-tooltip>
                 </a-button-group>
               </div>
 
               <div class="bom-toolbar-group">
                 <span class="bom-group-label">行操作</span>
                 <a-button-group>
-                  <a-tooltip title="上移选中行（同步更新行号）"><a-button size="small" :loading="movingBomRow" :disabled="!isLatestVersion || !bomSelectedRow || bomSelectedRow.isRoot" @click="onMoveBomRow('up')"><ArrowUpOutlined /></a-button></a-tooltip>
-                  <a-tooltip title="下移选中行（同步更新行号）"><a-button size="small" :loading="movingBomRow" :disabled="!isLatestVersion || !bomSelectedRow || bomSelectedRow.isRoot" @click="onMoveBomRow('down')"><ArrowDownOutlined /></a-button></a-tooltip>
+                  <a-tooltip title="上移选中行（同步更新行号）"><a-button size="small" :loading="movingBomRow" :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow || bomSelectedRow.isRoot" @click="onMoveBomRow('up')"><ArrowUpOutlined /></a-button></a-tooltip>
+                  <a-tooltip title="下移选中行（同步更新行号）"><a-button size="small" :loading="movingBomRow" :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow || bomSelectedRow.isRoot" @click="onMoveBomRow('down')"><ArrowDownOutlined /></a-button></a-tooltip>
                 </a-button-group>
               </div>
 
               <div class="bom-toolbar-group">
                 <span class="bom-group-label">替代</span>
                 <a-button-group>
-                  <a-tooltip :title="roTitle('局部替代（仅本 BOM 行生效）')"><a-button size="small" :disabled="!isLatestVersion || !bomSelectedRow || bomSelectedRow.isRoot" @click="onSubstitute"><SwapOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('局部替代（仅本 BOM 行生效）')"><a-button size="small" :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow || bomSelectedRow.isRoot" @click="onSubstitute"><SwapOutlined /></a-button></a-tooltip>
                   <!-- 成组替代的原料侧取自"选中行的下挂"，所以必须先选中一行 -->
-                  <a-tooltip :title="roTitle('成组替代（选中行的一组下挂 ↔ 一组替代物料）')"><a-button size="small" :disabled="!isLatestVersion || !bomSelectedRow" @click="onGroupSubstitute"><ClusterOutlined /></a-button></a-tooltip>
-                  <a-tooltip :title="roTitle('取消替代')"><a-button size="small" :disabled="!isLatestVersion || !bomSelectedRow || bomSelectedRow.isRoot" @click="onCancelSubstitute"><UndoOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('成组替代（选中行的一组下挂 ↔ 一组替代物料）')"><a-button size="small" :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow" @click="onGroupSubstitute"><ClusterOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('取消替代')"><a-button size="small" :disabled="!isLatestVersion || !partCan('EDIT') || !bomSelectedRow || bomSelectedRow.isRoot" @click="onCancelSubstitute"><UndoOutlined /></a-button></a-tooltip>
                 </a-button-group>
               </div>
 
@@ -178,7 +178,7 @@
               <div class="bom-toolbar-group">
                 <span class="bom-group-label">快照</span>
                 <a-button-group>
-                  <a-tooltip title="新增快照（保存当前 BOM 行）"><a-button size="small" @click="openSnapshotModal"><CameraOutlined /></a-button></a-tooltip>
+                  <a-tooltip title="新增快照（保存当前 BOM 行）"><a-button size="small" :disabled="!partCan('EDIT')" @click="openSnapshotModal"><CameraOutlined /></a-button></a-tooltip>
                   <a-tooltip title="快照记录与对比"><a-button size="small" @click="openSnapshotList"><HistoryOutlined /></a-button></a-tooltip>
                 </a-button-group>
               </div>
@@ -201,7 +201,7 @@
                       </a-menu>
                     </template>
                   </a-dropdown>
-                  <a-tooltip :title="roTitle('导入 BOM')"><a-button size="small" :disabled="!isLatestVersion" @click="onImportBom"><UploadOutlined /></a-button></a-tooltip>
+                  <a-tooltip :title="roTitle('导入 BOM')"><a-button size="small" :disabled="!isLatestVersion || !partCan('EDIT')" @click="onImportBom"><UploadOutlined /></a-button></a-tooltip>
                   <!-- 成本报告入口受 BOM_COST 能力控制（与其它能力入口同口径：账本里没有就不显示） -->
                   <a-tooltip v-if="has('BOM_COST')" title="成本报告"><a-button size="small" @click="onCostReport"><DollarOutlined /></a-button></a-tooltip>
                   <a-button title="对比两个版本的 BOM 差异" size="small" :disabled="historyList.length < 2" @click="onCompareBom"><DiffOutlined /></a-button>
@@ -407,7 +407,7 @@
                   <div class="bom-items-actions">
                     <span class="bom-items-tip">
                       「{{ bomItemsParentName }}」的子件 · 共 {{ bomItemsList.length }} 个
-                      <a-tag v-if="!bomItemsEditable" color="orange" size="small" style="margin-left:6px">未检出 · 只读</a-tag>
+                      <a-tag v-if="!bomItemsEditable" color="orange" size="small" style="margin-left:6px">{{ partCan('EDIT') ? '未检出 · 只读' : '无编辑权限 · 只读' }}</a-tag>
                       <!-- 改动是否已落到本地数据上一眼可见（此前失焦回弹会让人怀疑"改了没生效"） -->
                       <a-tag v-if="bomItemsDirty" color="blue" size="small" style="margin-left:6px">有未保存修改</a-tag>
                     </span>
@@ -539,14 +539,14 @@
                         <span class="tab-stat-label">启用</span>
                       </div>
                       <div class="tab-stat-actions">
-                        <a-button size="small" type="primary" :disabled="!isLatestVersion" @click="onOpenSubstituteFromTab">
+                        <a-button size="small" type="primary" :disabled="!isLatestVersion || !partCan('EDIT')" @click="onOpenSubstituteFromTab">
                           <PlusOutlined /> 设置替代
                         </a-button>
                         <a-button
                           size="small"
                           danger
                           :loading="rowSubsBusy"
-                          :disabled="!rowSubstitutes.length || !isLatestVersion"
+                          :disabled="!rowSubstitutes.length || !isLatestVersion || !partCan('EDIT')"
                           @click="onClearRowSubstitutes"
                         >
                           <DeleteOutlined /> 清空
@@ -589,7 +589,7 @@
                             type="link"
                             size="small"
                             danger
-                            :disabled="!isLatestVersion"
+                            :disabled="!isLatestVersion || !partCan('EDIT')"
                             @click="onDeleteRowSubstitute(record)"
                           >
                             删除
@@ -721,10 +721,10 @@
                         <span class="cad-link-name">{{ cadPrimaryLink.THREE_D.engDocName || '-' }}</span>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('THREE_D')">更换三维模型</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('THREE_D')">更换三维模型</a-button>
                   </template>
                   <a-empty v-else description="暂无三维模型" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('THREE_D')">关联三维模型</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('THREE_D')">关联三维模型</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -741,10 +741,10 @@
                         <span class="cad-link-name">{{ cadPrimaryLink.TWO_D.engDocName || '-' }}</span>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('TWO_D')">更换二维图纸</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('TWO_D')">更换二维图纸</a-button>
                   </template>
                   <a-empty v-else description="暂无二维图纸" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('TWO_D')">关联二维图纸</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('TWO_D')">关联二维图纸</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -761,10 +761,10 @@
                         <span class="cad-link-name">{{ cadPrimaryLink.DRAWING.engDocName || '-' }}</span>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('DRAWING')">更换工程图</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('DRAWING')">更换工程图</a-button>
                   </template>
                   <a-empty v-else description="暂无工程图" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('DRAWING')">关联工程图</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('DRAWING')">关联工程图</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -783,13 +783,13 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.SYMBOL.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.SYMBOL)">解除</a-button>
+                        <a-button type="link" size="small" danger class="cad-link-unlink" :disabled="!partCan('EDIT')" @click="onUnlinkEngDoc(cadPrimaryLink.SYMBOL)">解除</a-button>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('SYMBOL')">更换图符</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('SYMBOL')">更换图符</a-button>
                   </template>
                   <a-empty v-else description="暂无图符" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('SYMBOL')">关联图符</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('SYMBOL')">关联图符</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -804,13 +804,13 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.FOOTPRINT.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.FOOTPRINT)">解除</a-button>
+                        <a-button type="link" size="small" danger class="cad-link-unlink" :disabled="!partCan('EDIT')" @click="onUnlinkEngDoc(cadPrimaryLink.FOOTPRINT)">解除</a-button>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('FOOTPRINT')">更换封装</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('FOOTPRINT')">更换封装</a-button>
                   </template>
                   <a-empty v-else description="暂无封装" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('FOOTPRINT')">关联封装</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('FOOTPRINT')">关联封装</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -825,13 +825,13 @@
                       </div>
                       <div class="cad-link-line cad-link-line--sub">
                         <span class="cad-link-name">{{ cadPrimaryLink.DATASHEET.engDocName || '-' }}</span>
-                        <a-button type="link" size="small" danger class="cad-link-unlink" @click="onUnlinkEngDoc(cadPrimaryLink.DATASHEET)">解除</a-button>
+                        <a-button type="link" size="small" danger class="cad-link-unlink" :disabled="!partCan('EDIT')" @click="onUnlinkEngDoc(cadPrimaryLink.DATASHEET)">解除</a-button>
                       </div>
                     </div>
-                    <a-button type="link" size="small" class="cad-link-add" @click="onAddEngDocLink('DATASHEET')">更换 Datasheet</a-button>
+                    <a-button type="link" size="small" class="cad-link-add" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('DATASHEET')">更换 Datasheet</a-button>
                   </template>
                   <a-empty v-else description="暂无 Datasheet" :image-style="{ height: '48px' }">
-                    <a-button type="link" size="small" @click="onAddEngDocLink('DATASHEET')">关联 Datasheet</a-button>
+                    <a-button type="link" size="small" :disabled="!partCan('EDIT')" @click="onAddEngDocLink('DATASHEET')">关联 Datasheet</a-button>
                   </a-empty>
                 </a-card>
               </a-col>
@@ -939,10 +939,10 @@
               <span class="tab-stat-label">启用</span>
             </div>
             <div class="tab-stat-actions">
-              <a-button size="small" type="primary" @click="onAddAlternate">
+              <a-button size="small" type="primary" :disabled="!partCan('EDIT')" @click="onAddAlternate">
                 <PlusOutlined /> 添加替代件
               </a-button>
-              <a-button size="small" danger :disabled="!alternateSelectedRowKeys.length" @click="onRemoveAlternates">
+              <a-button size="small" danger :disabled="!partCan('EDIT') || !alternateSelectedRowKeys.length" @click="onRemoveAlternates">
                 <DeleteOutlined /> 删除替代
               </a-button>
             </div>
@@ -998,7 +998,7 @@
                声明于 electronics-core/capabilities.json）—— 与导航「MPN 厂商」菜单、企业资源页
                「MPN 库」页签**同一开关**：能力关掉，三处入口一起消失（不出现"点进去什么都没有"）。 -->
         <a-tab-pane v-if="hasMpn" key="mpn" tab="MPN">
-          <PartMpnPanel :part-oid="oid" />
+          <PartMpnPanel :part-oid="oid" :can-edit="partCan('EDIT')" />
         </a-tab-pane>
 
         <!-- ========== 4. 关联文档（说明 DESCRIPTION / 参考 REFERENCE） ========== -->
@@ -1014,10 +1014,10 @@
                   <span class="tab-stat-label">说明文档</span>
                 </div>
                 <div class="tab-stat-actions">
-                  <a-button size="small" type="primary" @click="onAddDocLink('DESCRIBES')">
+                  <a-button size="small" type="primary" :disabled="!partCan('EDIT')" @click="onAddDocLink('DESCRIBES')">
                     <PlusOutlined /> 添加说明文档
                   </a-button>
-                  <a-button size="small" danger :disabled="!descSelectedKeys.length" @click="onRemoveDocLinks('DESCRIPTION')">
+                  <a-button size="small" danger :disabled="!partCan('EDIT') || !descSelectedKeys.length" @click="onRemoveDocLinks('DESCRIPTION')">
                     <DeleteOutlined /> 删除关联
                   </a-button>
                 </div>
@@ -1066,10 +1066,10 @@
                   <span class="tab-stat-label">参考文档</span>
                 </div>
                 <div class="tab-stat-actions">
-                  <a-button size="small" type="primary" @click="onAddDocLink('REFERENCE')">
+                  <a-button size="small" type="primary" :disabled="!partCan('EDIT')" @click="onAddDocLink('REFERENCE')">
                     <PlusOutlined /> 添加参考文档
                   </a-button>
-                  <a-button size="small" danger :disabled="!refSelectedKeys.length" @click="onRemoveDocLinks('REFERENCE')">
+                  <a-button size="small" danger :disabled="!partCan('EDIT') || !refSelectedKeys.length" @click="onRemoveDocLinks('REFERENCE')">
                     <DeleteOutlined /> 删除关联
                   </a-button>
                 </div>
@@ -1907,7 +1907,7 @@
             <span :title="record.remark || ''">{{ record.remark || '-' }}</span>
           </template>
           <template v-else-if="column.key === 'action'">
-            <a-button type="link" size="small" danger @click="onDeleteSnapshot(record)">删除</a-button>
+            <a-button type="link" size="small" danger :disabled="!partCan('EDIT')" @click="onDeleteSnapshot(record)">删除</a-button>
           </template>
         </template>
       </a-table>
@@ -2019,7 +2019,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftOutlined, PlusOutlined, PlusSquareOutlined, PlusCircleOutlined, DownloadOutlined, PartitionOutlined, ApartmentOutlined, ExportOutlined, ImportOutlined, InfoCircleOutlined, LockOutlined, RollbackOutlined, EyeOutlined, FilterOutlined, DownOutlined, DeleteOutlined, UploadOutlined, DollarOutlined, SwapOutlined, ClusterOutlined, UndoOutlined, ClockCircleOutlined, ArrowRightOutlined, ArrowUpOutlined, ArrowDownOutlined, SaveOutlined, DiffOutlined, ExpandOutlined, FileTextOutlined, BookOutlined, CheckOutlined, SettingOutlined, InboxOutlined, CameraOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { message, Modal } from 'ant-design-vue'
 import {
-  getEntityByCode, getPartIterations,
+  getEntityByCode, getPartIterations, getMyContainerAccess,
   getBomLinksByParentIteration, getPartUsedBy, getBomTree, exportBomFile, clearBomSubstitutes,
   createBomLinks, deleteBomLinks, updateBomLinks,
   getPartAlternateLinksByPart,
@@ -2080,6 +2080,25 @@ const loading = ref(false)
 const part = ref(null)
 // 所属产品系列/型号
 const productContainer = ref(null)
+// 当前用户在本零件所属容器 PART 上的允许动作（容器权限模式关闭 / 管理员时后端返回全部动作）。
+// null = 尚未取到，默认放行，由后端 403 兜底。
+const partAccessActions = ref(null)
+function partCan(action) {
+  if (!partAccessActions.value) return true
+  return partAccessActions.value.includes(action)
+}
+const loadPartAccess = async (containerOid) => {
+  if (!containerOid) {
+    partAccessActions.value = null
+    return
+  }
+  try {
+    const res = await getMyContainerAccess(containerOid, 'PART')
+    partAccessActions.value = (res.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+  } catch {
+    partAccessActions.value = null
+  }
+}
 // 检出/检入
 const checkoutModalVisible = ref(false)
 const checkoutSaving = ref(false)
@@ -2927,14 +2946,16 @@ function pickList(res) {
 async function loadDetail() {
   if (!oid.value) return
   loading.value = true
+  partAccessActions.value = null
   try {
     // 有迭代 oid 时加载指定历史版本，否则加载最新版本
     const params = iterationOid.value ? { iterationOid: iterationOid.value } : undefined
     const res = await getEntityByCode('PART', oid.value, params)
     if (res.code === 200 && res.data) {
       part.value = res.data
-      // 加载所属容器（产品系列/型号）
+      // 加载所属容器（产品系列/型号）与当前用户在本容器 PART 上的权限动作
       loadContainer()
+      loadPartAccess(part.value.containerOid)
       // 加载分类 IBA 定义（用于显示名称映射）与分类名称（"基本信息"区展示"分类"）
       if (part.value.clsOid) {
         loadClsIbaDefs(part.value.clsOid)
@@ -3279,6 +3300,7 @@ const bomItemsParentName = computed(() => {
 
 /** 子件清单是否可编辑：父节点必须处于「检出」状态，否则只读 */
 const bomItemsEditable = computed(() => {
+  if (!partCan('EDIT')) return false
   const selected = bomSelectedRow.value
   if (selected && !selected.isRoot) {
     return !!selected.childCheckedOut

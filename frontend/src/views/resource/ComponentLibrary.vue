@@ -107,7 +107,7 @@
             <a-button
               type="primary"
               size="small"
-              :disabled="!resourceCtx?.containerOid"
+              :disabled="!resourceCtx?.containerOid || !partCan('CREATE')"
               @click="props.libCode === 'COMPONENT' ? openCreateModal() : openImportModal()"
             >
               <PlusOutlined /> {{ libLabel }}{{ libAction }}
@@ -176,6 +176,7 @@
                    无主文件故关闭下载；移动语义为「变更分类」 -->
               <PartRowActionMenu
                 :record="record"
+                :container-oid="resourceCtx?.containerOid || ''"
                 :show-download="false"
                 move-mode="category"
                 @success="loadComponents"
@@ -303,6 +304,7 @@ import PartRowActionMenu from '@/components/PartRowActionMenu.vue'
 import {
   getLibraryCategoryTree, getElectronicComponents,
   createPart, downloadComponentImportTemplate, importComponents, ckFileStreamUrl,
+  getMyContainerAccess,
 } from '@/api'
 
 const aEmptyImage = Empty
@@ -561,6 +563,24 @@ function statusColor(code) {
 const componentList = ref([])
 const componentLoading = ref(false)
 const resourceCtx = ref(null)      // { containerOid, containerType, stageOid }
+const partAccessActions = ref(null)
+function partCan(action) {
+  if (!partAccessActions.value) return true
+  return partAccessActions.value.includes(action)
+}
+watch(
+  () => [resourceCtx.value?.containerOid, resourceCtx.value?.typeCode],
+  async ([containerOid, typeCode]) => {
+    if (!containerOid) { partAccessActions.value = null; return }
+    try {
+      const res = await getMyContainerAccess(containerOid, typeCode || 'PART')
+      partAccessActions.value = (res?.code === 200 && Array.isArray(res.data?.actions)) ? res.data.actions : null
+    } catch {
+      partAccessActions.value = null
+    }
+  },
+  { immediate: true }
+)
 
 // ==================== 标准件 / 通用件批量导入 ====================
 const importModalVisible = ref(false)

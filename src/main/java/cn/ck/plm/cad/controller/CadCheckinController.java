@@ -25,6 +25,9 @@ import cn.ck.plm.checkout.service.impl.CheckoutOperationServiceImpl;
 import cn.ck.plm.iam.dto.ApiResponse;
 import cn.ck.plm.iam.entity.User;
 import cn.ck.plm.iam.service.api.UserService;
+import cn.ck.plm.permission.model.Action;
+import cn.ck.plm.permission.service.api.PermissionService;
+import cn.ck.plm.permission.service.impl.EngDocumentPermissionGuard;
 import cn.ck.plm.part.entity.Part;
 import cn.ck.plm.part.entity.PartIteration;
 import cn.ck.plm.part.mapper.PartMapper;
@@ -83,6 +86,8 @@ public class CadCheckinController {
     private final PartMapper partMapper;
     private final IBADataService ibaDataService;
     private final EngDocPartLinkService engDocPartLinkService;
+    private final PermissionService permissionService;
+    private final EngDocumentPermissionGuard engDocGuard;
 
     public CadCheckinController(CKFileService ckFileService,
                                 FileStorageService fileStorage,
@@ -98,7 +103,9 @@ public class CadCheckinController {
                                 PartService partService,
                                 PartMapper partMapper,
                                 IBADataService ibaDataService,
-                                EngDocPartLinkService engDocPartLinkService) {
+                                EngDocPartLinkService engDocPartLinkService,
+                                PermissionService permissionService,
+                                EngDocumentPermissionGuard engDocGuard) {
         this.ckFileService = ckFileService;
         this.fileStorage = fileStorage;
         this.userService = userService;
@@ -114,6 +121,48 @@ public class CadCheckinController {
         this.partMapper = partMapper;
         this.ibaDataService = ibaDataService;
         this.engDocPartLinkService = engDocPartLinkService;
+        this.permissionService = permissionService;
+        this.engDocGuard = engDocGuard;
+    }
+
+    /** 三维检入权限：已有工程数据需 EDIT，新建模型需目标容器上的 ENG_DOCUMENT CREATE */
+    private String checkCheckinPermission(String containerOid, List<Map<String, Object>> models) {
+        if (!permissionService.isContainerPermissionEnabled() || permissionService.isSystemPrincipal()) {
+            return null;
+        }
+        String userOid = permissionService.currentUserOid();
+        if (userOid == null) {
+            return "无法识别当前用户，无权执行该操作";
+        }
+        if (permissionService.isAdmin(userOid)) {
+            return null;
+        }
+        boolean hasNew = false;
+        for (Map<String, Object> model : models) {
+            if (model == null) continue;
+            String status = str(model.get("changeStatus"));
+            String oid = str(model.get("engDocOid"));
+            if ("Unchanged".equals(status)) {
+                if (oid != null && !oid.isEmpty() && !engDocGuard.canEngDoc(oid, Action.EDIT)) {
+                    return "没有权限对该工程数据执行 EDIT 操作";
+                }
+                continue;
+            }
+            if (oid == null || oid.isEmpty()) {
+                hasNew = true;
+            } else if (!engDocGuard.canEngDoc(oid, Action.EDIT)) {
+                return "没有权限对该工程数据执行 EDIT 操作";
+            }
+        }
+        if (hasNew) {
+            if (containerOid == null || containerOid.trim().isEmpty()) {
+                return "缺少目标容器，仅管理员可执行该操作";
+            }
+            if (!engDocGuard.canContainer(containerOid, Action.CREATE)) {
+                return "没有权限在该容器中创建工程数据";
+            }
+        }
+        return null;
     }
 
     private String getCurrentTenantOid() {
@@ -216,9 +265,13 @@ public class CadCheckinController {
         Map<String, String> nameToEngDocOid = new LinkedHashMap<>();
         Map<String, String> nameToIterationOid = new LinkedHashMap<>();
         for (Map<String, Object> model : models) {
+            if (model == null) continue;
+            String oid = str(model.get("engDocOid"));
+            if (oid != null && !oid.isEmpty() && !engDocGuard.canEngDoc(oid, Action.EDIT)) {
+                return ApiResponse.fail(403, "没有权限对该工程数据执行 EDIT 操作");
+            }
             String name = str(model.get("name"));
             String fileName = str(model.get("fileName"));
-            String oid = str(model.get("engDocOid"));
             if (name == null || name.isEmpty() || oid == null || oid.isEmpty()) continue;
             nameToEngDocOid.put(name, oid);
             String iter = resolveIterationOid(oid);
@@ -294,6 +347,10 @@ public class CadCheckinController {
             List<Map<String, Object>> models = (List<Map<String, Object>>) manifest.get("models");
             if (models == null || models.isEmpty()) {
                 return ApiResponse.fail(400, "manifest 中没有模型信息");
+            }
+            String denied = checkCheckinPermission(containerOid, models);
+            if (denied != null) {
+                return ApiResponse.fail(403, denied);
             }
 
             // STEP 按模型各自的 stepFile 字段关联（step/0_XXX.step 等）

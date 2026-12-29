@@ -17,9 +17,9 @@ Our team brings over a decade of implementation and architecture experience with
 
 Built for discrete manufacturing, it covers **product data** (version control, BOM, lifecycle, soft type extension, classification, engineering documents, universal resource library), **engineering collaboration** (change management, workflow engine, task center) and **design integration** (mechanical CAD, ECAD schematics and PCB layouts, 2D drawings) — all flowing through one object system and one approval chain.
 
-> ✅ **Project Status**: v0.6.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
+> ✅ **Project Status**: v0.7.0 — core features are implemented in code and **ready for production use**. You are welcome to clone, try it out, contribute, or use it directly.
 >
-> Latest release: [v0.6.0](CHANGELOG.md) (2026-12-22) — closing the electronic design loop: PCB layouts under version control with online viewing; gate / technical review deadlines linked to deliverable due dates; business operation log across 15 object types.
+> Latest release: [v0.7.0](CHANGELOG.md) (2026-12-28) — the last piece of GA: container-based permissions on product series / models. Grants are role-based on a container, per object type, and resolve to four fixed profiles, inherited along the container tree. The per-tenant gray-release switch is off by default.
 
 > 🌐 **Live Demo**: <http://plm.ckai-tech.group/>
 >
@@ -88,6 +88,7 @@ PLM is not a pile of CRUD pages. Its essence is the organic combination of **ver
 | Feature | Description |
 |---------|-------------|
 | 🔐 IAM & Multi-Tenancy | Multi-tenant data isolation; organization / user / role system; token authentication; notification center with configurable channels |
+| 🛡️ Container Permissions | Role-based grants on containers (container × role × object type → four fixed profiles: Viewer / Reviewer / Contributor / Admin); inheritance along the container tree; unified API enforcement and read-side filtering; per-tenant gray-release switch, off by default |
 | 🧾 Business Activity Log | Automatic tracking of create / update / rename / move / delete / state transitions across 15 object types; visible in the workspace's Recent Activity and the operation log page |
 | 🔎 Global Search | Unified search entry across business objects |
 | 🔢 Numbering Rule Engine | Configurable number segments; constant / date / serial / classification-value / separator value providers |
