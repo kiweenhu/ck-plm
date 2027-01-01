@@ -309,8 +309,9 @@ public class PartCheckoutProvider implements CheckoutProvider {
             copy.setUnit(source.getUnit());
             copy.setLineNumber(source.getLineNumber());
             copy.setUnitCost(source.getUnitCost());
-            // 位号是 ECAD 同步写入的行级属性，不复制的话检出后新版本就丢了
+            // 位号与来源是 ECAD 同步写入的行级属性，不复制的话检出后新版本会丢失或重置为手工行
             copy.setReference(source.getReference());
+            copy.setSource(source.getSource() != null ? source.getSource() : BomLinks.SOURCE_MANUAL);
             copy.setTenantOid(source.getTenantOid());
             copy.setCreatedAt(LocalDateTime.now());
             copy.setUpdatedAt(LocalDateTime.now());
