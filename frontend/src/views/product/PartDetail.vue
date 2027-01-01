@@ -3486,6 +3486,8 @@ async function onMoveBomRow(direction) {
           unit: n.unit,
           lineNumber: newLineNumber,
           unitCost: n.unitCost,
+          reference: n.reference,
+          source: n.source,
         })
         if (res?.code === 200) success++
       } catch (e) {
