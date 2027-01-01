@@ -114,11 +114,9 @@ public class DefaultLifecycleTemplateService extends MasterServiceImpl implement
         existing.setUpdatedAt(LocalDateTime.now());
         mapper.update(existing);
 
-        // 全量替换子数据：先删旧关联，创建新子版本，再保存新关联
+        // 保留旧子版本的状态与流转供在途实例继续解析，仅创建新子版本并写入新配置
         LifecycleTemplateIteration oldLatest = iterationMapper.selectLatestByMasterOid(existing.getOid());
         if (oldLatest != null) {
-            mapper.deleteStateRefsByIterationOid(oldLatest.getOid());
-            mapper.deleteTransitionRefsByIterationOid(oldLatest.getOid());
 
             // 标记旧 latest=false，创建新迭代号
             oldLatest.setLatest(false);
