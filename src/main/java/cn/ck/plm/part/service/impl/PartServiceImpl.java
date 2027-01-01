@@ -205,19 +205,50 @@ public class PartServiceImpl implements PartService, SoftTypeInstanceCapability 
 
     @Override
     public Object updateInstance(String oid, Map<String, Object> body) {
-        Part part = objectMapper.convertValue(body, Part.class);
+        Map<String, Object> safeBody = body != null ? body : Map.of();
+        Part part = objectMapper.convertValue(safeBody, Part.class);
         part.setOid(oid);
+        // PATCH 语义：body 中未出现的字段从 existing 回填，避免局部更新（如“变更分类”仅传 clsOid）
+        // 把主数据字段覆盖为 NULL；若显式传入了 key（含 null），则按提交值更新
+        Part existing = partMapper.selectByOid(oid);
+        if (existing != null) {
+            if (!safeBody.containsKey("typeDefinitionCode")) {
+                part.setTypeDefinitionCode(existing.getTypeDefinitionCode());
+            }
+            if (!safeBody.containsKey("containerOid")) {
+                part.setContainerOid(existing.getContainerOid());
+            }
+            if (!safeBody.containsKey("containerType")) {
+                part.setContainerType(existing.getContainerType());
+            }
+            if (!safeBody.containsKey("folderOid")) {
+                part.setFolderOid(existing.getFolderOid());
+            }
+            if (!safeBody.containsKey("stageOid")) {
+                part.setStageOid(existing.getStageOid());
+            }
+            if (!safeBody.containsKey("clsOid")) {
+                part.setClsOid(existing.getClsOid());
+            }
+        }
         Part updated = update(part);
-        // 更新最新迭代的 unit/source（迭代级字段）
-        updateLatestIterationAttributes(oid,
-                ibaDataSupport.getString(body, "unit"),
-                ibaDataSupport.getString(body, "source"));
+        // 更新最新迭代的 unit/source（迭代级字段）：仅在 body 显式传入时更新，未传则保留现值
+        if (safeBody.containsKey("unit") || safeBody.containsKey("source")) {
+            PartIteration currentLatest = findLatestIteration(oid);
+            String unit = safeBody.containsKey("unit")
+                    ? ibaDataSupport.getString(safeBody, "unit")
+                    : (currentLatest != null ? currentLatest.getUnit() : null);
+            String source = safeBody.containsKey("source")
+                    ? ibaDataSupport.getString(safeBody, "source")
+                    : (currentLatest != null ? currentLatest.getSource() : null);
+            updateLatestIterationAttributes(oid, unit, source);
+        }
         // 分类 IBA（迭代级，entity_oid = 最新迭代 oid）
         PartIteration latest = findLatestIteration(oid);
         String iterOid = latest != null ? latest.getOid() : oid;
-        clsIbaDataSupport.saveClsIbaValues(iterOid, updated.getClsOid(), body);
+        clsIbaDataSupport.saveClsIbaValues(iterOid, updated.getClsOid(), safeBody);
         // 实体 IBA（合并保存，保留未提交字段）
-        ibaDataSupport.mergeIbaValues(IBA_ENTITY_TYPE, oid, body);
+        ibaDataSupport.mergeIbaValues(IBA_ENTITY_TYPE, oid, safeBody);
         return updated;
     }
 
